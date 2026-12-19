@@ -502,7 +502,7 @@ export const pixelArtRenderer: RenderStylePlugin = {
     const isSi = containsSinhala(scene.narration);
     const font = getDisplayFont('pixel', scene.narration);
     let fontSize = Math.round(metrics.captionFontSize * (isSi ? 0.9 : 0.72));
-    const activeIdx = getActiveCaptionWordIndex(words, localTime, duration);
+    const activeIdx = getActiveCaptionWordIndex(words, localTime, duration, scene.word_timings);
     const displayWords = isSi ? words : words.map((w) => w.toUpperCase());
 
     c.save();

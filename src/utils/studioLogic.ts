@@ -20,13 +20,16 @@ import type {
   ProjectData,
   ResolvedBackgroundTheme,
   SceneAtTimeResult,
+  SceneDirectorNotes,
   SceneItem,
+  SceneSfxCue,
   SfxOneShotType,
   StyleConfig,
   StyleId,
   TargetLanguage,
   TemplateType,
   TransitionType,
+  WordTiming,
 } from '../types/studio';
 import {
   ANIMATIONS,
@@ -706,6 +709,7 @@ export function normalizeProject(raw: unknown): ProjectData {
     const validShots = [
       'none', 'whoosh', 'thunder', 'hit', 'wood', 'creak', 'splash',
       'stamp', 'pop', 'tick', 'chime', 'bell', 'hammer', 'gull', 'rise',
+      'step', 'cheer', 'drill', 'laser', 'type', 'transition',
     ];
     const rawShot = typeof s.sfx_hit === 'string' ? s.sfx_hit : undefined;
     const validEases: ReadonlyArray<CameraEase> = ['inOutCubic', 'inOutQuint', 'outCubic', 'linear'];
@@ -892,6 +896,21 @@ export function normalizeProject(raw: unknown): ProjectData {
       overlays: overlays && overlays.length > 0 ? overlays : undefined,
       transition_target,
       caption_style,
+      caption_highlight_color:
+        typeof s.caption_highlight_color === 'string' &&
+        /^#[0-9a-fA-F]{3,8}$/.test(s.caption_highlight_color.trim())
+          ? s.caption_highlight_color.trim()
+          : undefined,
+      word_timings: Array.isArray(s.word_timings)
+        ? s.word_timings
+            .filter((wt): wt is Record<string, unknown> => Boolean(wt && typeof wt === 'object' && wt.word))
+            .map((wt): WordTiming => ({
+              word: String(wt.word),
+              start: Math.max(0, Number(wt.start) || 0),
+              end: Math.max(Math.max(0, Number(wt.start) || 0) + 0.04, Number(wt.end) || 0.1),
+            }))
+            .sort((a, b) => a.start - b.start)
+        : undefined,
       sfx_bed:
         rawBed && validBeds.includes(rawBed)
           ? (rawBed as import('../types/studio').SfxBedType)
@@ -899,6 +918,23 @@ export function normalizeProject(raw: unknown): ProjectData {
       sfx_hit:
         rawShot && validShots.includes(rawShot)
           ? (rawShot as import('../types/studio').SfxOneShotType)
+          : undefined,
+      sfx_cues: Array.isArray(s.sfx_cues)
+        ? s.sfx_cues
+            .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object' && typeof c.sfx === 'string' && validShots.includes(c.sfx) && c.sfx !== 'none'))
+            .map((c, ci): SceneSfxCue => ({
+              id: typeof c.id === 'string' && c.id ? c.id : `cue_${idx}_${ci}`,
+              time: Math.max(0, Number(c.time) || 0),
+              sfx: c.sfx as SfxOneShotType,
+              volume: clamp(Number(c.volume ?? 0.18), 0.02, 0.8),
+              reason: typeof c.reason === 'string' ? c.reason : undefined,
+              asset_id: typeof c.asset_id === 'string' ? c.asset_id : undefined,
+            }))
+            .sort((a, b) => a.time - b.time)
+        : undefined,
+      director_notes:
+        s.director_notes && typeof s.director_notes === 'object'
+          ? (s.director_notes as SceneDirectorNotes)
           : undefined,
       heading: String(s.heading ?? ''),
       subtext: String(s.subtext ?? ''),
@@ -1423,7 +1459,56 @@ export function collectSceneSfxEvents(scene: SceneItem): SceneSfxEvent[] {
     });
   }
 
+  // 5. Explicit Sound & Foley Director cues (take precedence cleanly when present)
+  if (scene.sfx_cues && scene.sfx_cues.length > 0) {
+    const custom: SceneSfxEvent[] = scene.sfx_cues
+      .filter((c) => c.sfx && c.sfx !== 'none')
+      .map((c, idx) => ({
+        id: c.id || `${scene.id}:dir:${idx}`,
+        time: clamp(c.time, 0, dur),
+        sfx: c.sfx as Exclude<SfxOneShotType, 'none'>,
+        volume: clamp(c.volume ?? 0.18, 0.02, 0.8),
+      }));
+    return custom.sort((a, b) => a.time - b.time);
+  }
+
   return events.sort((a, b) => a.time - b.time);
+}
+
+/**
+ * Returns the active word index for caption highlighting & lip-sync.
+ * Uses exact voice-synced `word_timings` when present and matching word count,
+ * otherwise falls back smoothly to Unicode-safe character-weighted pacing.
+ */
+export function getActiveWordIndexWithTimings(
+  words: string[],
+  localTime: number,
+  duration: number,
+  wordTimings?: WordTiming[],
+): number {
+  if (words.length === 0) return 0;
+  if (wordTimings && wordTimings.length === words.length) {
+    for (let i = 0; i < wordTimings.length; i++) {
+      if (localTime < wordTimings[i].end) {
+        return i;
+      }
+    }
+    return words.length - 1;
+  }
+
+  const weights = words.map((w) => {
+    const cleaned = w.replace(/[\s.,!?;:"'()[\]{}।]/g, '');
+    return Math.max(2, Array.from(cleaned).length + 1);
+  });
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+  const activeDuration = Math.max(0.4, duration * 0.94);
+  const targetWeight = clamp(localTime / activeDuration, 0, 0.9999) * totalWeight;
+  let accum = 0;
+  for (let i = 0; i < words.length; i++) {
+    accum += weights[i];
+    if (targetWeight < accum) return i;
+  }
+  return words.length - 1;
 }
 
 /**

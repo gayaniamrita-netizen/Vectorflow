@@ -6,6 +6,7 @@ import type {
   SceneItem,
   StyleConfig,
   StyleId,
+  WordTiming,
 } from '../types/studio';
 import { DEFAULT_STYLE, DIAGRAM_EXPLAINER_STYLE } from './defaults';
 import {
@@ -17,6 +18,7 @@ import {
   easeInOutQuad,
   easeOutCubic,
   easeOutExpo,
+  getActiveWordIndexWithTimings,
   getEffectiveFontFamily,
   getLayerParallaxFactor,
   getSceneAtTime,
@@ -2440,6 +2442,8 @@ function renderKineticMinimalCaptions(
   localTime: number,
   duration: number,
   isLightBg: boolean,
+  wordTimings?: WordTiming[],
+  highlightColor?: string,
 ): void {
   const words = splitCaptionWords(narration);
   if (words.length === 0) return;
@@ -2451,24 +2455,7 @@ function renderKineticMinimalCaptions(
     ? isSinhala ? 42 : 50
     : isSinhala ? 44 : 52;
 
-  // Unicode character-weighted timing (safe for Sinhala ligatures/ZWJ!)
-  const weights = words.map((w) => {
-    const cleaned = w.replace(/[\s.,!?;:"'()[\]{}।]/g, '');
-    return Math.max(2, Array.from(cleaned).length + 1);
-  });
-  const totalWeight = weights.reduce((a, b) => a + b, 0);
-  const activeDuration = Math.max(0.4, duration * 0.94);
-  const targetWeight = clamp(localTime / activeDuration, 0, 0.9999) * totalWeight;
-
-  let accum = 0;
-  let activeWordIdx = words.length - 1;
-  for (let i = 0; i < words.length; i++) {
-    accum += weights[i];
-    if (targetWeight < accum) {
-      activeWordIdx = i;
-      break;
-    }
-  }
+  const activeWordIdx = getActiveWordIndexWithTimings(words, localTime, duration, wordTimings);
 
   // Group intact words into balanced 2-4 word phrases
   const phrases = chunkKineticCaptionPhrases(words, 4);
@@ -2525,7 +2512,7 @@ function renderKineticMinimalCaptions(
     }
     c.strokeText(item.word, 0, 0);
     c.shadowColor = 'transparent';
-    c.fillStyle = isActive ? (isLightBg ? '#DC2626' : '#FF453A') : baseFill;
+    c.fillStyle = isActive ? (highlightColor || (isLightBg ? '#DC2626' : '#FF453A')) : baseFill;
     c.fillText(item.word, 0, 0);
     c.restore();
 
@@ -2546,6 +2533,8 @@ function renderCaptions(
   options?: {
     mode?: 'boxed' | 'kinetic_minimal';
     isLightBg?: boolean;
+    wordTimings?: WordTiming[];
+    highlightColor?: string;
   },
 ): void {
   if (options?.mode === 'kinetic_minimal') {
@@ -2558,6 +2547,8 @@ function renderCaptions(
       localTime,
       duration,
       Boolean(options.isLightBg),
+      options.wordTimings,
+      options.highlightColor,
     );
     return;
   }
@@ -2575,24 +2566,12 @@ function renderCaptions(
     : cap.font_size || 44;
   let fontSize = isSinhala ? Math.min(baseFontSize, 40) : baseFontSize;
 
-  // Compute weights safely across Unicode scripts (do not strip Sinhala letters!)
-  const weights = words.map((w) => {
-    const cleaned = w.replace(/[\s.,!?;:"'()[\]{}।]/g, '');
-    return Math.max(2, Array.from(cleaned).length + 1);
-  });
-  const totalWeight = weights.reduce((a, b) => a + b, 0);
-  const activeDuration = Math.max(0.4, duration * 0.94);
-  const targetWeight = clamp(localTime / activeDuration, 0, 0.9999) * totalWeight;
-
-  let accum = 0;
-  let activeWordIdx = words.length - 1;
-  for (let i = 0; i < words.length; i++) {
-    accum += weights[i];
-    if (targetWeight < accum) {
-      activeWordIdx = i;
-      break;
-    }
-  }
+  const activeWordIdx = getActiveWordIndexWithTimings(
+    words,
+    localTime,
+    duration,
+    options?.wordTimings,
+  );
 
   c.save();
   const maxPillTextWidth = metrics.captionMaxWidth;
@@ -2665,6 +2644,7 @@ function renderCaptions(
 
     ln.items.forEach((item, ii) => {
       const isActive = item.idx === activeWordIdx;
+      const activeColor = options?.highlightColor || pal.secondary;
       if (isActive) {
         drawRoundedRectPath(
           c,
@@ -2674,11 +2654,11 @@ function renderCaptions(
           fontSize * (isSinhala ? 1.36 : 1.24),
           12,
         );
-        c.fillStyle = hexToRgba(pal.secondary, 0.19);
+        c.fillStyle = hexToRgba(activeColor, 0.19);
         c.fill();
       }
 
-      c.fillStyle = isActive ? pal.secondary : pal.text_primary;
+      c.fillStyle = isActive ? activeColor : pal.text_primary;
       c.fillText(item.word, cursorX, centerY);
       cursorX += item.width + (ii < ln.items.length - 1 ? spaceWidth : 0);
     });
@@ -3655,6 +3635,8 @@ const cleanVectorPlugin: RenderStylePlugin = {
     renderCaptions(rc.ctx, rc.W, rc.H, rc.style, rc.scene.narration, rc.localTime, rc.duration, {
       mode,
       isLightBg,
+      wordTimings: rc.scene.word_timings,
+      highlightColor: rc.scene.caption_highlight_color,
     });
   },
 };
@@ -3705,7 +3687,12 @@ const diagramExplainerPlugin: RenderStylePlugin = {
       rc.scene.narration,
       rc.localTime,
       rc.duration,
-      { mode, isLightBg },
+      {
+        mode,
+        isLightBg,
+        wordTimings: rc.scene.word_timings,
+        highlightColor: rc.scene.caption_highlight_color,
+      },
     );
   },
 };

@@ -20,6 +20,8 @@ import {
 } from 'lucide-react';
 import type {
   AISettings,
+  DirectorId,
+  DirectorReport,
   ProjectData,
   SceneItem,
   SkillDefinition,
@@ -53,6 +55,16 @@ import {
 } from './utils/studioLogic';
 import { BUILTIN_SKILLS, generatePuppetcastOfflineProject } from './utils/skills';
 import {
+  createIdleDirectorReports,
+  decodeAudioBufferToAnalysis,
+  runAllDirectorsPipeline,
+  runCaptionSyncDirector,
+  runMotionAndBackgroundDirector,
+  runSoundAndFoleyDirector,
+  runSvgAssetDirector,
+  runVoiceTimestampSyncDirector,
+} from './utils/directors';
+import {
   playSfxOneShot,
   scheduleSfxEventsOffline,
   startSfxBed,
@@ -63,6 +75,7 @@ import { normalizeStyleId, STYLE_OPTIONS } from './utils/styleRenderers';
 import { SceneListPanel } from './components/SceneListPanel';
 import { SceneInspectorPanel } from './components/SceneInspectorPanel';
 import { SkillsPanel } from './components/SkillsPanel';
+import { DirectorsPanel } from './components/DirectorsPanel';
 import { VoiceoverPanel } from './components/VoiceoverPanel';
 import { AssetsInspectorPanel } from './components/AssetsInspectorPanel';
 import {
@@ -76,8 +89,8 @@ import {
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
-type MobileTab = 'preview' | 'scenes' | 'skills' | 'inspect' | 'voice' | 'assets';
-type InspectorTab = 'skills' | 'scene' | 'voice' | 'assets';
+type MobileTab = 'preview' | 'scenes' | 'skills' | 'directors' | 'inspect' | 'voice' | 'assets';
+type InspectorTab = 'skills' | 'directors' | 'scene' | 'voice' | 'assets';
 
 const SEGMENT_COLORS = [
   'bg-indigo-500/80',
@@ -125,6 +138,10 @@ export default function App() {
   });
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('skills');
   const [mobileTab, setMobileTab] = useState<MobileTab>('preview');
+  const [directorReports, setDirectorReports] = useState<Record<DirectorId, DirectorReport>>(() =>
+    createIdleDirectorReports(),
+  );
+  const [isSyncingAudio, setIsSyncingAudio] = useState(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0.65);
@@ -794,8 +811,28 @@ export default function App() {
       } catch {
         // Metadata event fallback handles formats Web Audio API rejects
       }
+
+      // Automatically invoke Voice–Caption Timestamp Director when audio loads
+      try {
+        const analysis = await decodeAudioBufferToAnalysis(buffer);
+        if (analysis && projectRef.current.scenes.length > 0) {
+          const synced = runVoiceTimestampSyncDirector(projectRef.current, analysis);
+          projectRef.current = synced.project;
+          setProjectData(synced.project);
+          setDirectorReports((prev) => ({ ...prev, voice_sync: synced.report }));
+          if (synced.project.target_duration_sec) {
+            setAISettings((prev) => ({
+              ...prev,
+              targetDurationSec: synced.project.target_duration_sec!,
+            }));
+          }
+          drawNow(clamp(timeRef.current, 0, getTotalDuration(synced.project.scenes)));
+        }
+      } catch {
+        // Ignore auto-sync failures on unsupported codecs
+      }
     },
-    [pausePlayback],
+    [drawNow, pausePlayback],
   );
 
   const handleUploadAudio = useCallback(
@@ -841,6 +878,99 @@ export default function App() {
     setAISettings((prev) => ({ ...prev, targetDurationSec: roundedTarget }));
     seekTo(clamp(timeRef.current, 0, getTotalDuration(matched)));
   }, [audioDurationSec, seekTo]);
+
+  const applyDirectorProjectUpdate = useCallback(
+    (nextProject: ProjectData) => {
+      projectRef.current = nextProject;
+      setProjectData(nextProject);
+      syncSvgCache(
+        svgCacheRef.current,
+        nextProject.assets,
+        () => drawNow(timeRef.current),
+        nextProject.scenes,
+      );
+      const clampedT = clamp(timeRef.current, 0, getTotalDuration(nextProject.scenes));
+      timeRef.current = clampedT;
+      setCurrentTime(clampedT);
+      drawNow(clampedT);
+    },
+    [drawNow],
+  );
+
+  const handleRunDirector = useCallback(
+    async (id: DirectorId) => {
+      const currentProj = projectRef.current;
+      const currentStyle = styleRef.current;
+
+      if (id === 'assets') {
+        const res = runSvgAssetDirector(currentProj, currentStyle);
+        setDirectorReports((prev) => ({ ...prev, assets: res.report }));
+        applyDirectorProjectUpdate(res.project);
+        return;
+      }
+      if (id === 'motion_bg') {
+        const res = runMotionAndBackgroundDirector(currentProj, currentStyle);
+        setDirectorReports((prev) => ({ ...prev, motion_bg: res.report }));
+        applyDirectorProjectUpdate(res.project);
+        return;
+      }
+      if (id === 'sound') {
+        const res = runSoundAndFoleyDirector(currentProj);
+        setDirectorReports((prev) => ({ ...prev, sound: res.report }));
+        applyDirectorProjectUpdate(res.project);
+        return;
+      }
+      if (id === 'caption_sync') {
+        const res = runCaptionSyncDirector(currentProj, currentStyle);
+        setDirectorReports((prev) => ({ ...prev, caption_sync: res.report }));
+        applyDirectorProjectUpdate(res.project);
+        return;
+      }
+
+      // Voice–Caption Timestamp Director (real PCM waveform analysis when audio loaded)
+      setIsSyncingAudio(true);
+      try {
+        const analysis = audioBufferRef.current
+          ? await decodeAudioBufferToAnalysis(audioBufferRef.current)
+          : null;
+        const res = runVoiceTimestampSyncDirector(
+          projectRef.current,
+          analysis,
+          audioDurationSec > 0 ? audioDurationSec : undefined,
+        );
+        setDirectorReports((prev) => ({ ...prev, voice_sync: res.report }));
+        if (res.project.target_duration_sec) {
+          setAISettings((prev) => ({ ...prev, targetDurationSec: res.project.target_duration_sec! }));
+        }
+        applyDirectorProjectUpdate(res.project);
+      } finally {
+        setIsSyncingAudio(false);
+      }
+    },
+    [applyDirectorProjectUpdate, audioDurationSec],
+  );
+
+  const handleRunAllDirectors = useCallback(async () => {
+    setIsSyncingAudio(true);
+    try {
+      const analysis = audioBufferRef.current
+        ? await decodeAudioBufferToAnalysis(audioBufferRef.current)
+        : null;
+      const res = runAllDirectorsPipeline(
+        projectRef.current,
+        styleRef.current,
+        analysis,
+        audioDurationSec > 0 ? audioDurationSec : undefined,
+      );
+      setDirectorReports(res.reports);
+      if (res.project.target_duration_sec) {
+        setAISettings((prev) => ({ ...prev, targetDurationSec: res.project.target_duration_sec! }));
+      }
+      applyDirectorProjectUpdate(res.project);
+    } finally {
+      setIsSyncingAudio(false);
+    }
+  }, [applyDirectorProjectUpdate, audioDurationSec]);
 
   const handleExportWebm = useCallback(async () => {
     const canvas = canvasRef.current;
@@ -1375,6 +1505,7 @@ export default function App() {
         <aside
           className={`${
             mobileTab === 'skills' ||
+            mobileTab === 'directors' ||
             mobileTab === 'inspect' ||
             mobileTab === 'voice' ||
             mobileTab === 'assets'
@@ -1387,8 +1518,9 @@ export default function App() {
             {(
               [
                 { id: 'skills', label: 'Skills' },
+                { id: 'directors', label: 'Directors' },
                 { id: 'scene', label: 'Scene' },
-                { id: 'voice', label: 'Voiceover' },
+                { id: 'voice', label: 'Voice' },
                 { id: 'assets', label: 'Assets' },
               ] as const
             ).map((tab) => (
@@ -1398,7 +1530,7 @@ export default function App() {
                 role="tab"
                 aria-selected={inspectorTab === tab.id}
                 onClick={() => setInspectorTab(tab.id)}
-                className={`flex-1 py-2.5 text-xs font-semibold border-b-2 transition whitespace-nowrap ${
+                className={`flex-1 py-2.5 text-[11px] font-semibold border-b-2 transition whitespace-nowrap px-1 ${
                   inspectorTab === tab.id
                     ? 'border-indigo-500 text-indigo-300'
                     : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -1414,11 +1546,13 @@ export default function App() {
             <h2 className="text-sm font-semibold text-white">
               {mobileTab === 'skills'
                 ? 'Skill Segments'
-                : mobileTab === 'assets'
-                  ? 'SVG Assets'
-                  : mobileTab === 'voice'
-                    ? 'Voiceover & Audio Sync'
-                    : 'Scene Inspector'}
+                : mobileTab === 'directors'
+                  ? 'Expert Directors'
+                  : mobileTab === 'assets'
+                    ? 'SVG Assets'
+                    : mobileTab === 'voice'
+                      ? 'Voiceover & Audio Sync'
+                      : 'Scene Inspector'}
             </h2>
           </div>
 
@@ -1427,7 +1561,10 @@ export default function App() {
               className={
                 mobileTab === 'skills'
                   ? 'block'
-                  : mobileTab === 'inspect' || mobileTab === 'voice' || mobileTab === 'assets'
+                  : mobileTab === 'directors' ||
+                      mobileTab === 'inspect' ||
+                      mobileTab === 'voice' ||
+                      mobileTab === 'assets'
                     ? 'hidden'
                     : inspectorTab === 'skills'
                       ? 'block'
@@ -1488,7 +1625,46 @@ export default function App() {
 
             <div
               className={
-                mobileTab === 'assets' || mobileTab === 'voice' || mobileTab === 'skills'
+                mobileTab === 'directors'
+                  ? 'block'
+                  : mobileTab === 'inspect' ||
+                      mobileTab === 'voice' ||
+                      mobileTab === 'assets' ||
+                      mobileTab === 'skills'
+                    ? 'hidden'
+                    : inspectorTab === 'directors'
+                      ? 'block'
+                      : 'hidden'
+              }
+            >
+              <DirectorsPanel
+                projectData={projectData}
+                activeScene={activeScene}
+                selectedSceneIndex={selectedSceneIndex}
+                reports={directorReports}
+                audioFileName={audioFileName}
+                audioDurationSec={audioDurationSec}
+                isSyncingAudio={isSyncingAudio}
+                onRunDirector={(id) => void handleRunDirector(id)}
+                onRunAllDirectors={() => void handleRunAllDirectors()}
+                onJumpToScene={(idx) => {
+                  handleSelectScene(idx);
+                  if (mobileTab === 'directors') setMobileTab('preview');
+                }}
+                onSeekGlobalTime={(t) => {
+                  pausePlayback();
+                  seekTo(t);
+                }}
+                onOpenVoiceTab={() => {
+                  setInspectorTab('voice');
+                  setMobileTab('voice');
+                }}
+              />
+            </div>
+
+            <div
+              className={
+                mobileTab === 'assets' || mobileTab === 'voice' || mobileTab === 'skills' || mobileTab === 'directors'
                   ? 'hidden'
                   : mobileTab === 'inspect'
                     ? 'block'
@@ -1509,7 +1685,7 @@ export default function App() {
               className={
                 mobileTab === 'voice'
                   ? 'block'
-                  : mobileTab === 'inspect' || mobileTab === 'assets' || mobileTab === 'skills'
+                  : mobileTab === 'inspect' || mobileTab === 'assets' || mobileTab === 'skills' || mobileTab === 'directors'
                     ? 'hidden'
                     : inspectorTab === 'voice'
                       ? 'block'
@@ -1540,7 +1716,7 @@ export default function App() {
               className={
                 mobileTab === 'assets'
                   ? 'block'
-                  : mobileTab === 'inspect' || mobileTab === 'voice' || mobileTab === 'skills'
+                  : mobileTab === 'inspect' || mobileTab === 'voice' || mobileTab === 'skills' || mobileTab === 'directors'
                     ? 'hidden'
                     : inspectorTab === 'assets'
                       ? 'block'

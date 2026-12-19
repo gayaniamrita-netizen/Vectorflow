@@ -1,8 +1,9 @@
-import type { MouthState, Placement, SceneItem, StyleId } from '../../types/studio';
+import type { MouthState, Placement, SceneItem, StyleId, WordTiming } from '../../types/studio';
 import {
   clamp,
   classifyAssetCategory,
   containsSinhala,
+  getActiveWordIndexWithTimings,
   splitCaptionWords,
 } from '../studioLogic';
 import type { AspectSafeMetrics } from './types';
@@ -154,21 +155,9 @@ export function getActiveCaptionWordIndex(
   words: string[],
   localTime: number,
   duration: number,
+  wordTimings?: WordTiming[],
 ): number {
-  if (words.length === 0) return 0;
-  const weights = words.map((w) => {
-    const cleaned = w.replace(/[\s.,!?;:"'()[\]{}।]/g, '');
-    return Math.max(2, Array.from(cleaned).length + 1);
-  });
-  const totalWeight = weights.reduce((a, b) => a + b, 0);
-  const activeDuration = Math.max(0.4, duration * 0.94);
-  const targetWeight = clamp(localTime / activeDuration, 0, 0.9999) * totalWeight;
-  let accum = 0;
-  for (let i = 0; i < words.length; i++) {
-    accum += weights[i];
-    if (targetWeight < accum) return i;
-  }
-  return words.length - 1;
+  return getActiveWordIndexWithTimings(words, localTime, duration, wordTimings);
 }
 
 export function buildCaptionLines(

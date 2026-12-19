@@ -264,7 +264,56 @@ export type SfxOneShotType =
   | 'bell'
   | 'hammer'
   | 'gull'
-  | 'rise';
+  | 'rise'
+  | 'step'
+  | 'cheer'
+  | 'drill'
+  | 'laser'
+  | 'type'
+  | 'transition';
+
+export interface WordTiming {
+  word: string;
+  start: number; // seconds relative to scene start
+  end: number; // seconds relative to scene start
+}
+
+export interface SceneSfxCue {
+  id: string;
+  time: number; // seconds relative to scene start
+  sfx: SfxOneShotType;
+  volume: number; // 0..1
+  reason?: string;
+  asset_id?: string;
+}
+
+export interface SceneDirectorNotes {
+  asset?: string;
+  motion?: string;
+  sound?: string;
+  caption?: string;
+  voice_sync?: string;
+}
+
+export type DirectorId = 'assets' | 'motion_bg' | 'sound' | 'caption_sync' | 'voice_sync';
+
+export interface DirectorIssue {
+  severity: 'ok' | 'warn' | 'fix';
+  sceneIndex?: number;
+  message: string;
+}
+
+export interface DirectorReport {
+  id: DirectorId;
+  title: string;
+  role: string;
+  status: 'idle' | 'pass' | 'fixed' | 'warn';
+  score: number;
+  summary: string;
+  actionsTaken: string[];
+  issues: DirectorIssue[];
+  updatedAt: string;
+}
 
 export type VideoFormat = 'short' | 'long';
 
@@ -315,8 +364,12 @@ export interface SceneItem {
   overlays?: DiagramOverlay[];
   transition_target?: [number, number];
   caption_style?: CaptionStyleMode;
+  caption_highlight_color?: string;
+  word_timings?: WordTiming[];
   sfx_bed?: SfxBedType;
   sfx_hit?: SfxOneShotType;
+  sfx_cues?: SceneSfxCue[];
+  director_notes?: SceneDirectorNotes;
   heading: string;
   subtext: string;
   narration: string;

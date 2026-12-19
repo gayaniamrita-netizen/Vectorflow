@@ -644,7 +644,7 @@ export const paperPuppetRenderer: RenderStylePlugin = {
     const isSi = containsSinhala(scene.narration);
     const font = getDisplayFont('storybook', scene.narration);
     let fontSize = isSi ? Math.min(metrics.captionFontSize, 38) : metrics.captionFontSize;
-    const activeIdx = getActiveCaptionWordIndex(words, localTime, duration);
+    const activeIdx = getActiveCaptionWordIndex(words, localTime, duration, scene.word_timings);
 
     c.save();
     c.font = `700 ${fontSize}px ${font}`;

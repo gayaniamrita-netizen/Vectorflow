@@ -386,7 +386,7 @@ export const whiteboardSketchRenderer: RenderStylePlugin = {
     const font = getDisplayFont('handwritten', scene.narration);
     const fontWeight = isSi ? 700 : 400;
     let fontSize = Math.round(metrics.captionFontSize * (isSi ? 0.92 : 1.24));
-    const activeIdx = getActiveCaptionWordIndex(words, localTime, duration);
+    const activeIdx = getActiveCaptionWordIndex(words, localTime, duration, scene.word_timings);
 
     c.save();
     c.font = `${fontWeight} ${fontSize}px ${font}`;

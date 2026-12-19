@@ -412,7 +412,7 @@ export const retroCrtRenderer: RenderStylePlugin = {
     const isSi = containsSinhala(scene.narration);
     const font = getDisplayFont('terminal', scene.narration);
     let fontSize = Math.round(metrics.captionFontSize * (isSi ? 0.9 : 0.86));
-    const activeIdx = getActiveCaptionWordIndex(words, localTime, duration);
+    const activeIdx = getActiveCaptionWordIndex(words, localTime, duration, scene.word_timings);
 
     c.save();
     c.font = `600 ${fontSize}px ${font}`;
