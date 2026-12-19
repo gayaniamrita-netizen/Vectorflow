@@ -13,6 +13,7 @@ interface SceneListPanelProps {
 }
 
 const TEMPLATE_LABELS: Record<string, string> = {
+  story_beat: 'Story Beat',
   title_hook: 'Title Hook',
   diagram_callout: 'Diagram',
   split_comparison: 'Comparison',
@@ -90,8 +91,10 @@ export function SceneListPanel({
                         {String(idx + 1).padStart(2, '0')}
                       </span>
                       <span aria-hidden="true" className="text-slate-600">·</span>
-                      <span className={isActive ? 'text-indigo-300 font-medium' : 'text-slate-400'}>
-                        {TEMPLATE_LABELS[sc.template] || sc.template}
+                      <span className={isActive ? 'text-indigo-300 font-medium truncate' : 'text-slate-400 truncate'}>
+                        {sc.template === 'story_beat'
+                          ? sc.beat_role || 'Story Beat'
+                          : TEMPLATE_LABELS[sc.template] || sc.template}
                       </span>
                     </div>
                     <span className="font-mono tabular-nums shrink-0">

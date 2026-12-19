@@ -2,11 +2,19 @@ import { Plus, Trash2 } from 'lucide-react';
 import type {
   AnimationType,
   BackgroundTheme,
+  CameraFraming,
   Placement,
   SceneItem,
   TemplateType,
+  TransitionType,
 } from '../types/studio';
-import { ANIMATIONS, BACKGROUND_THEMES, TEMPLATES } from '../utils/defaults';
+import {
+  ANIMATIONS,
+  BACKGROUND_THEMES,
+  CAMERA_FRAMINGS,
+  TEMPLATES,
+  TRANSITIONS,
+} from '../utils/defaults';
 import { resolveBackgroundTheme } from '../utils/studioLogic';
 
 const ANIMATION_GROUPS = [
@@ -91,7 +99,7 @@ export function SceneInspectorPanel({
       <div className="grid grid-cols-3 gap-2.5">
         <div className="col-span-2">
           <label htmlFor="inspTemplate" className="block text-xs font-medium text-slate-400 mb-1">
-            Template
+            Scene Mode
           </label>
           <select
             id="inspTemplate"
@@ -115,7 +123,7 @@ export function SceneInspectorPanel({
             id="inspDuration"
             type="number"
             min={0.5}
-            max={60}
+            max={120}
             step={0.5}
             value={scene.duration_sec}
             onChange={(e) =>
@@ -125,6 +133,60 @@ export function SceneInspectorPanel({
           />
         </div>
       </div>
+
+      {scene.template === 'story_beat' && (
+        <div className="space-y-2.5 rounded-xl bg-slate-950/60 border border-slate-800/90 p-3">
+          <div>
+            <label htmlFor="inspBeatRole" className="block text-[11px] font-medium text-slate-400 mb-1">
+              Story Beat Cue (optional)
+            </label>
+            <input
+              id="inspBeatRole"
+              type="text"
+              value={scene.beat_role || ''}
+              onChange={(e) => onUpdateScene({ beat_role: e.target.value || undefined })}
+              placeholder="e.g., Opening Mystery, Turning Point, Climax"
+              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label htmlFor="inspCamera" className="block text-[11px] text-slate-400 mb-1">
+                Camera Framing
+              </label>
+              <select
+                id="inspCamera"
+                value={scene.camera || 'wide'}
+                onChange={(e) => onUpdateScene({ camera: e.target.value as CameraFraming })}
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+              >
+                {CAMERA_FRAMINGS.map((cam) => (
+                  <option key={cam.value} value={cam.value}>
+                    {cam.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="inspTransition" className="block text-[11px] text-slate-400 mb-1">
+                Transition In
+              </label>
+              <select
+                id="inspTransition"
+                value={scene.transition || 'fade'}
+                onChange={(e) => onUpdateScene({ transition: e.target.value as TransitionType })}
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+              >
+                {TRANSITIONS.map((tr) => (
+                  <option key={tr.value} value={tr.value}>
+                    {tr.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div>
         <div className="flex items-center justify-between gap-2 mb-1">
@@ -157,29 +219,32 @@ export function SceneInspectorPanel({
 
       <div>
         <label htmlFor="inspHeading" className="block text-xs font-medium text-slate-400 mb-1">
-          Heading
+          {scene.template === 'story_beat' ? 'Beat Heading (optional minimal text)' : 'Heading'}
         </label>
         <input
           id="inspHeading"
           type="text"
           value={scene.heading}
           onChange={(e) => onUpdateScene({ heading: e.target.value }, true)}
+          placeholder={scene.template === 'story_beat' ? 'Leave empty for pure visual beat' : ''}
           className="w-full min-h-[40px] lg:min-h-0 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
         />
       </div>
 
-      <div>
-        <label htmlFor="inspSubtext" className="block text-xs font-medium text-slate-400 mb-1">
-          Subtext (optional)
-        </label>
-        <input
-          id="inspSubtext"
-          type="text"
-          value={scene.subtext}
-          onChange={(e) => onUpdateScene({ subtext: e.target.value })}
-          className="w-full min-h-[40px] lg:min-h-0 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
-        />
-      </div>
+      {scene.template !== 'story_beat' && (
+        <div>
+          <label htmlFor="inspSubtext" className="block text-xs font-medium text-slate-400 mb-1">
+            Subtext (optional)
+          </label>
+          <input
+            id="inspSubtext"
+            type="text"
+            value={scene.subtext}
+            onChange={(e) => onUpdateScene({ subtext: e.target.value })}
+            className="w-full min-h-[40px] lg:min-h-0 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+          />
+        </div>
+      )}
 
       <div>
         <label htmlFor="inspNarration" className="block text-xs font-medium text-slate-400 mb-1">

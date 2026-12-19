@@ -23,13 +23,16 @@ import {
   DEFAULT_GEMINI_MODELS,
   DEFAULT_PROJECT,
   DEFAULT_STYLE,
+  DURATION_PRESETS,
   STORAGE_KEYS,
   TARGET_LANGUAGES,
 } from '../utils/defaults';
 import {
   buildStrictAIPrompt,
+  computeDurationPacing,
   copyTextToClipboard,
   extractJsonFromAIResponse,
+  formatTime,
   loadJsonStorage,
   normalizeStyle,
   parseGeminiModelsList,
@@ -307,8 +310,13 @@ export function AIGeneratorModal({
   onClose,
 }: AIGeneratorModalProps) {
   const [topic, setTopic] = useState('');
-  const [duration, setDuration] = useState(45);
   const [manualJson, setManualJson] = useState('');
+  const duration = Math.max(10, Math.min(600, Math.round(Number(aiSettings.targetDurationSec) || 60)));
+  const setDuration = (sec: number) => {
+    const clean = Math.max(10, Math.min(600, Math.round(Number(sec) || 60)));
+    onUpdateSettings({ targetDurationSec: clean });
+  };
+  const pacing = computeDurationPacing(duration, aiSettings.targetLanguage || 'en');
   const [status, setStatus] = useState<{ text: string; tone: 'neutral' | 'ok' | 'err' | 'busy' }>({
     text: '',
     tone: 'neutral',
@@ -789,11 +797,11 @@ export function AIGeneratorModal({
           </div>
 
           <div className="space-y-3">
-            <div className="text-xs font-semibold text-slate-300">2. Generate From Topic</div>
+            <div className="text-xs font-semibold text-slate-300">2. Generate Story From Topic</div>
             <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
-              <div className="sm:col-span-3">
+              <div className="sm:col-span-4">
                 <label htmlFor="aiTopicInput" className="block text-[11px] text-slate-400 mb-1">
-                  Video Topic or Concept
+                  Story Topic or Concept
                 </label>
                 <input
                   id="aiTopicInput"
@@ -803,7 +811,7 @@ export function AIGeneratorModal({
                   placeholder={
                     aiSettings.targetLanguage === 'si'
                       ? 'උදා: උමං මාර්ග ඉංජිනේරු මිනුම්කරණය'
-                      : 'e.g., How Compound Interest Multiplies Wealth Over Time'
+                      : 'e.g., How Two Tunnel Crews Meet Millimeters Apart'
                   }
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500"
                 />
@@ -827,20 +835,60 @@ export function AIGeneratorModal({
                   ))}
                 </select>
               </div>
-              <div>
-                <label htmlFor="aiDurationInput" className="block text-[11px] text-slate-400 mb-1">
-                  Duration (s)
+            </div>
+
+            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="aiDurationInput" className="text-[11px] font-medium text-slate-300">
+                  Target Video Duration
                 </label>
-                <input
-                  id="aiDurationInput"
-                  type="number"
-                  min={10}
-                  max={300}
-                  value={duration}
-                  onChange={(e) => setDuration(Number(e.target.value) || 45)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-indigo-500"
-                />
+                <span className="text-[11px] font-mono tabular-nums text-indigo-300">
+                  {formatTime(duration)} ({duration}s)
+                </span>
               </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {DURATION_PRESETS.map((preset) => {
+                  const active = duration === preset.seconds;
+                  return (
+                    <button
+                      key={preset.seconds}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setDuration(preset.seconds)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-mono font-semibold border transition ${
+                        active
+                          ? 'bg-indigo-600 border-indigo-500 text-white'
+                          : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+                <div className="flex items-center gap-1.5 ml-auto">
+                  <span className="text-[11px] text-slate-400">Custom</span>
+                  <input
+                    id="aiDurationInput"
+                    type="number"
+                    min={10}
+                    max={600}
+                    step={5}
+                    value={duration}
+                    onChange={(e) => setDuration(Number(e.target.value) || 60)}
+                    className="w-20 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono tabular-nums text-white focus:outline-none focus:border-indigo-500"
+                  />
+                  <span className="text-[11px] text-slate-400">sec</span>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-slate-400">
+                Story pacing: <span className="text-slate-200 font-medium">{pacing.minScenes}–{pacing.maxScenes} visual beats</span>
+                {' · '}
+                <span className="text-slate-200 font-medium">~{pacing.totalWords} spoken words</span>
+                {' · '}
+                <span className="text-slate-200 font-medium">~{pacing.avgSceneSec}s avg / beat</span>
+              </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">

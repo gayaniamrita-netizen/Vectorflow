@@ -21,6 +21,7 @@ import { DEFAULT_AI_SETTINGS, DEFAULT_PROJECT, DEFAULT_STYLE, STORAGE_KEYS } fro
 import {
   clamp,
   downloadJsonFile,
+  fitScenesToTargetDuration,
   formatTime,
   getSceneAtTime,
   getSceneStartTime,
@@ -120,6 +121,19 @@ export default function App() {
   playingRef.current = isPlaying;
 
   const totalDuration = useMemo(() => getTotalDuration(projectData.scenes), [projectData.scenes]);
+  const targetDurationSec = useMemo(
+    () =>
+      Math.max(
+        10,
+        Math.round(
+          Number(projectData.target_duration_sec ?? aiSettings.targetDurationSec ?? totalDuration) ||
+            60,
+        ),
+      ),
+    [projectData.target_duration_sec, aiSettings.targetDurationSec, totalDuration],
+  );
+  const durationDiff = Math.round((totalDuration - targetDurationSec) * 10) / 10;
+  const isDurationMatched = Math.abs(durationDiff) <= 0.5;
   const assetKeys = useMemo(() => Object.keys(projectData.assets), [projectData.assets]);
   const activeScene = projectData.scenes[selectedSceneIndex];
 
@@ -305,26 +319,36 @@ export default function App() {
     const firstAsset = Object.keys(projectRef.current.assets)[0] || '';
     const newScene: SceneItem = {
       id: `sc_${Date.now()}`,
-      template: 'title_hook',
-      heading: 'New Scene Heading',
-      subtext: 'Supporting subtitle text',
-      narration: 'Add your voiceover narration line here.',
-      duration_sec: 4.5,
+      template: 'story_beat',
+      beat_role: 'Story Beat',
+      transition: 'fade',
+      camera: 'medium',
+      background_theme: 'auto',
+      heading: 'Next Visual Beat',
+      subtext: '',
+      narration: 'Describe what happens next in your story.',
+      duration_sec: 5.5,
       placements: firstAsset
-        ? [{ asset_id: firstAsset, x: 0.5, y: 0.56, scale: 1.2, animation: 'zoom_in', label: '' }]
+        ? [
+            {
+              asset_id: firstAsset,
+              x: 0.5,
+              y: 0.56,
+              scale: 1.1,
+              animation: 'fade_in',
+              label: '',
+            },
+          ]
         : [],
-      left_title: 'Before',
-      left_text: 'Old manual process',
-      right_title: 'After',
-      right_text: 'Automated results',
-      steps: [
-        { title: 'Step 1', detail: 'Start here' },
-        { title: 'Step 2', detail: 'Continue here' },
-      ],
-      metric_value: 90,
+      left_title: '',
+      left_text: '',
+      right_title: '',
+      right_text: '',
+      steps: [],
+      metric_value: 0,
       metric_prefix: '',
-      metric_suffix: '%',
-      metric_label: 'Impact Metric',
+      metric_suffix: '',
+      metric_label: '',
     };
 
     const nextScenes = [...projectRef.current.scenes, newScene];
@@ -443,32 +467,62 @@ export default function App() {
     });
   }, []);
 
+  const handleFitToTargetDuration = useCallback(() => {
+    const scenes = projectRef.current.scenes;
+    if (scenes.length === 0) return;
+    const fitted = fitScenesToTargetDuration(scenes, targetDurationSec);
+    const nextProject = {
+      ...projectRef.current,
+      target_duration_sec: targetDurationSec,
+      scenes: fitted,
+    };
+    projectRef.current = nextProject;
+    setProjectData(nextProject);
+    const clampedTime = clamp(timeRef.current, 0, getTotalDuration(fitted));
+    seekTo(clampedTime);
+  }, [seekTo, targetDurationSec]);
+
+  const handleUpdateTargetDuration = useCallback((nextTargetSec: number) => {
+    const clean = clamp(Math.round(Number(nextTargetSec) || 60), 10, 600);
+    setAISettings((prev) => ({ ...prev, targetDurationSec: clean }));
+    setProjectData((prev) => {
+      const next = { ...prev, target_duration_sec: clean };
+      projectRef.current = next;
+      return next;
+    });
+  }, []);
+
   const handleNewProjectKeepStyle = useCallback(() => {
     setConfirmState({
-      title: 'Start New Project',
-      message: 'Clear current scenes and assets while keeping your locked Style JSON?',
-      confirmLabel: 'Create Blank Project',
+      title: 'Start New Story Project',
+      message: 'Clear current story beats and assets while keeping your locked Style JSON?',
+      confirmLabel: 'Create Blank Story',
       onConfirm: () => {
         const pal = styleRef.current.palette;
         loadNormalizedProject({
-          title: 'New Explainer Project',
+          title: 'New Visual Story',
+          target_duration_sec: aiSettings.targetDurationSec || 60,
           assets: {
             hero_circle: `<circle cx="100" cy="100" r="76" fill="${pal.primary}" stroke="${pal.text_primary}" stroke-width="5"/><polygon points="100,48 118,86 160,92 128,120 136,162 100,142 64,162 72,120 40,92 82,86" fill="${pal.secondary}"/>`,
           },
           scenes: [
             {
               id: `sc_${Date.now()}`,
-              template: 'title_hook',
-              heading: 'Your Hook Title Here',
-              subtext: 'Edit heading, narration, and SVGs in the inspector',
-              narration: 'Start writing your story here and watch captions sync automatically.',
-              duration_sec: 5,
+              template: 'story_beat',
+              beat_role: 'Opening Moment',
+              transition: 'fade',
+              camera: 'wide',
+              background_theme: 'mountain_sky',
+              heading: 'Opening Beat',
+              subtext: '',
+              narration: 'Start telling your visual story here and watch captions sync automatically.',
+              duration_sec: 6,
               placements: [
                 {
                   asset_id: 'hero_circle',
                   x: 0.5,
                   y: 0.56,
-                  scale: 1.3,
+                  scale: 1.2,
                   animation: 'zoom_in',
                   label: '',
                 },
@@ -479,7 +533,7 @@ export default function App() {
         setConfirmState(null);
       },
     });
-  }, [loadNormalizedProject]);
+  }, [aiSettings.targetDurationSec, loadNormalizedProject]);
 
   const handleUploadAudio = useCallback(
     async (file: File) => {
@@ -802,7 +856,45 @@ export default function App() {
           </div>
 
           {/* Transport Bar */}
-          <div className="shrink-0 bg-slate-900/90 border-t border-slate-800 px-3 lg:px-4 py-2.5 lg:py-3">
+          <div className="shrink-0 bg-slate-900/90 border-t border-slate-800 px-3 lg:px-4 pt-2 pb-2.5 lg:pb-3 space-y-2">
+            {/* Total vs Target Duration & Fit Control */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="flex items-center gap-2 font-mono tabular-nums" data-testid="duration-summary">
+                <span className={isDurationMatched ? 'text-emerald-300 font-semibold' : 'text-amber-300 font-semibold'}>
+                  Total {formatTime(totalDuration)}
+                </span>
+                <span className="text-slate-600">/</span>
+                <label className="inline-flex items-center gap-1 text-slate-300">
+                  <span>Target</span>
+                  <input
+                    type="number"
+                    aria-label="Target total video duration in seconds"
+                    min={10}
+                    max={600}
+                    step={5}
+                    value={targetDurationSec}
+                    onChange={(e) => handleUpdateTargetDuration(Number(e.target.value))}
+                    className="w-14 bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-white focus:outline-none focus:border-indigo-500"
+                  />
+                  <span className="text-slate-400">s</span>
+                </label>
+                {!isDurationMatched && (
+                  <span className="hidden sm:inline text-amber-300/90">
+                    ({durationDiff > 0 ? '+' : ''}
+                    {durationDiff.toFixed(1)}s)
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={projectData.scenes.length === 0 || isDurationMatched}
+                onClick={handleFitToTargetDuration}
+                className="px-2.5 py-1 rounded-md border border-slate-700 bg-slate-800 hover:bg-indigo-600 hover:border-indigo-500 disabled:opacity-40 disabled:hover:bg-slate-800 disabled:hover:border-slate-700 text-[11px] font-medium text-slate-200 transition whitespace-nowrap"
+              >
+                Fit to Target Duration
+              </button>
+            </div>
+
             <div className="flex items-center gap-2.5 lg:gap-3">
               <button
                 type="button"
@@ -1011,7 +1103,16 @@ export default function App() {
         open={aiModalOpen}
         styleConfig={styleConfig}
         aiSettings={aiSettings}
-        onUpdateSettings={(patch) => setAISettings((prev) => ({ ...prev, ...patch }))}
+        onUpdateSettings={(patch) => {
+          setAISettings((prev) => ({ ...prev, ...patch }));
+          if (patch.targetDurationSec !== undefined) {
+            setProjectData((prev) => {
+              const next = { ...prev, target_duration_sec: patch.targetDurationSec };
+              projectRef.current = next;
+              return next;
+            });
+          }
+        }}
         onLoadProject={loadNormalizedProject}
         onClose={() => setAIModalOpen(false)}
       />

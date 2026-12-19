@@ -8,8 +8,10 @@ import type {
 import { DEFAULT_STYLE } from './defaults';
 import {
   clamp,
+  computeCameraTransform,
   computePlacementTransform,
   containsSinhala,
+  easeInOutQuad,
   easeOutCubic,
   easeOutExpo,
   getEffectiveFontFamily,
@@ -1487,6 +1489,160 @@ function renderCaptions(
   c.restore();
 }
 
+const TRANSITION_DURATION_SEC = 0.48;
+
+let prevTransitionCanvas: HTMLCanvasElement | null = null;
+let currTransitionCanvas: HTMLCanvasElement | null = null;
+
+function ensureOffscreenCanvas(existing: HTMLCanvasElement | null, W: number, H: number): HTMLCanvasElement {
+  const c = existing || document.createElement('canvas');
+  if (c.width !== W || c.height !== H) {
+    c.width = W;
+    c.height = H;
+  }
+  return c;
+}
+
+function renderStoryBeatWorld(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  style: StyleConfig,
+  cache: Map<string, SvgCacheEntry>,
+  scene: SceneItem,
+  localTime: number,
+  duration: number,
+): void {
+  const pal = style.palette;
+
+  // Clean full-bleed visual action — assets animated smoothly along their paths
+  const results = scene.placements.map((p) =>
+    drawPlacementAsset(c, W, H, style, cache, p, localTime, duration),
+  );
+  renderSceneLaserBeams(c, W, H, style, scene.placements, results, localTime);
+
+  // Minimal callout pills ONLY for placements that intentionally include a label
+  scene.placements.forEach((p, idx) => {
+    const res = results[idx];
+    if (p.label) {
+      const dotColor = idx === 0 ? pal.secondary : idx % 2 === 1 ? pal.accent : pal.primary;
+      drawCalloutPill(c, W, style, p.label, res.cx, res.cy + res.size / 2 + 34, res.alpha, dotColor);
+    }
+  });
+}
+
+function renderStoryBeatOverlay(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  style: StyleConfig,
+  scene: SceneItem,
+  localTime: number,
+): void {
+  if (!scene.heading && !scene.beat_role) return;
+  const pal = style.palette;
+  const enter = easeOutCubic(localTime / 0.5);
+
+  const topScrim = c.createLinearGradient(0, 0, 0, H * 0.24);
+  topScrim.addColorStop(0, hexToRgba(pal.background, 0.72));
+  topScrim.addColorStop(1, 'transparent');
+  c.save();
+  c.fillStyle = topScrim;
+  c.fillRect(0, 0, W, H * 0.24);
+
+  c.globalAlpha = enter;
+  c.textAlign = 'center';
+  c.textBaseline = 'top';
+
+  let y = 96;
+  if (scene.beat_role) {
+    const roleText = scene.beat_role.toUpperCase();
+    const roleIsSinhala = containsSinhala(scene.beat_role);
+    c.font = `700 ${roleIsSinhala ? 22 : 20}px ${getEffectiveFontFamily(style.fonts.body, scene.beat_role)}`;
+    c.fillStyle = hexToRgba(pal.secondary, 0.92);
+    c.fillText(roleIsSinhala ? scene.beat_role : roleText, W / 2, y);
+    y += roleIsSinhala ? 38 : 34;
+  }
+
+  if (scene.heading) {
+    const hSinhala = containsSinhala(scene.heading);
+    c.font = `800 ${hSinhala ? 50 : 54}px ${getEffectiveFontFamily(style.fonts.heading, scene.heading)}`;
+    c.shadowColor = hexToRgba(pal.background, 0.85);
+    c.shadowBlur = 18;
+    c.shadowOffsetY = 4;
+    c.fillStyle = pal.text_primary;
+    const lines = wrapTextLines(c, scene.heading, W - 150);
+    lines.slice(0, 2).forEach((ln) => {
+      c.fillText(ln, W / 2, y);
+      y += hSinhala ? 72 : 66;
+    });
+  }
+  c.restore();
+}
+
+function renderSingleSceneVisual(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  style: StyleConfig,
+  svgCache: Map<string, SvgCacheEntry>,
+  scene: SceneItem,
+  localTime: number,
+  duration: number,
+): void {
+  const bgTheme = resolveBackgroundTheme(scene);
+  const progress = clamp(localTime / Math.max(0.5, duration), 0, 1);
+
+  if (scene.template === 'story_beat') {
+    const cam = computeCameraTransform(scene.camera, progress, W, H);
+    ctx.save();
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = style.palette.background;
+    ctx.fillRect(0, 0, W, H);
+
+    // Apply smooth cinematic camera framing around world center
+    ctx.translate(W / 2 + cam.translateX, H / 2 + cam.translateY);
+    ctx.scale(cam.scale, cam.scale);
+    ctx.translate(-W / 2, -H / 2);
+    renderSceneBackground(ctx, W, H, style, bgTheme, localTime);
+    ctx.restore();
+
+    // Render story beat world visuals with subtle parallax camera scale
+    ctx.save();
+    ctx.translate(W / 2 + cam.translateX * 0.65, H / 2 + cam.translateY * 0.65);
+    const contentScale = 1 + (cam.scale - 1) * 0.55;
+    ctx.scale(contentScale, contentScale);
+    ctx.translate(-W / 2, -H / 2);
+    renderStoryBeatWorld(ctx, W, H, style, svgCache, scene, localTime, duration);
+    ctx.restore();
+
+    // Minimal beat heading & chapter cue always stay cleanly locked in screen space
+    renderStoryBeatOverlay(ctx, W, H, style, scene, localTime);
+    return;
+  }
+
+  renderSceneBackground(ctx, W, H, style, bgTheme, localTime);
+
+  switch (scene.template) {
+    case 'diagram_callout':
+      renderDiagramCallout(ctx, W, H, style, svgCache, scene, localTime, duration);
+      break;
+    case 'split_comparison':
+      renderSplitComparison(ctx, W, H, style, svgCache, scene, localTime, duration);
+      break;
+    case 'step_timeline':
+      renderStepTimeline(ctx, W, H, style, svgCache, scene, localTime, duration);
+      break;
+    case 'metric_counter':
+      renderMetricCounter(ctx, W, H, style, svgCache, scene, localTime, duration);
+      break;
+    case 'title_hook':
+    default:
+      renderTitleHook(ctx, W, H, style, svgCache, scene, localTime, duration);
+      break;
+  }
+}
+
 export function renderFrameAtTime(
   canvas: HTMLCanvasElement,
   style: StyleConfig,
@@ -1518,28 +1674,75 @@ export function renderFrameAtTime(
 
   const info = getSceneAtTime(project.scenes, t);
   if (!info) return;
-  const { scene, localTime, duration } = info;
-  const bgTheme = resolveBackgroundTheme(scene);
+  const { scene, index, localTime, duration } = info;
+  const transition = scene.transition || 'fade';
+  const prevScene = index > 0 ? project.scenes[index - 1] : null;
+  const inTransition =
+    prevScene !== null &&
+    transition !== 'cut' &&
+    localTime < Math.min(TRANSITION_DURATION_SEC, duration * 0.45);
 
-  renderSceneBackground(ctx, W, H, style, bgTheme, localTime);
+  if (inTransition && prevScene) {
+    const trDur = Math.min(TRANSITION_DURATION_SEC, duration * 0.45);
+    const p = easeInOutQuad(clamp(localTime / trDur, 0, 1));
+    prevTransitionCanvas = ensureOffscreenCanvas(prevTransitionCanvas, W, H);
+    currTransitionCanvas = ensureOffscreenCanvas(currTransitionCanvas, W, H);
+    const pCtx = prevTransitionCanvas.getContext('2d');
+    const cCtx = currTransitionCanvas.getContext('2d');
 
-  switch (scene.template) {
-    case 'diagram_callout':
-      renderDiagramCallout(ctx, W, H, style, svgCache, scene, localTime, duration);
-      break;
-    case 'split_comparison':
-      renderSplitComparison(ctx, W, H, style, svgCache, scene, localTime, duration);
-      break;
-    case 'step_timeline':
-      renderStepTimeline(ctx, W, H, style, svgCache, scene, localTime, duration);
-      break;
-    case 'metric_counter':
-      renderMetricCounter(ctx, W, H, style, svgCache, scene, localTime, duration);
-      break;
-    case 'title_hook':
-    default:
-      renderTitleHook(ctx, W, H, style, svgCache, scene, localTime, duration);
-      break;
+    if (pCtx && cCtx) {
+      const prevDur = Math.max(0.5, prevScene.duration_sec || 4);
+      renderSingleSceneVisual(pCtx, W, H, style, svgCache, prevScene, prevDur, prevDur);
+      renderSingleSceneVisual(cCtx, W, H, style, svgCache, scene, localTime, duration);
+
+      ctx.save();
+      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = style.palette.background;
+      ctx.fillRect(0, 0, W, H);
+
+      if (transition === 'pan_left') {
+        ctx.drawImage(prevTransitionCanvas, -W * p, 0);
+        ctx.drawImage(currTransitionCanvas, W * (1 - p), 0);
+      } else if (transition === 'zoom_through') {
+        const outScale = 1 + 0.14 * p;
+        ctx.save();
+        ctx.globalAlpha = 1 - p;
+        ctx.translate(W / 2, H / 2);
+        ctx.scale(outScale, outScale);
+        ctx.drawImage(prevTransitionCanvas, -W / 2, -H / 2);
+        ctx.restore();
+
+        const inScale = 0.88 + 0.12 * p;
+        ctx.save();
+        ctx.globalAlpha = p;
+        ctx.translate(W / 2, H / 2);
+        ctx.scale(inScale, inScale);
+        ctx.drawImage(currTransitionCanvas, -W / 2, -H / 2);
+        ctx.restore();
+      } else {
+        // Default smooth crossfade
+        ctx.globalAlpha = 1 - p;
+        ctx.drawImage(prevTransitionCanvas, 0, 0);
+        ctx.globalAlpha = p;
+        ctx.drawImage(currTransitionCanvas, 0, 0);
+      }
+      ctx.restore();
+    } else {
+      renderSingleSceneVisual(ctx, W, H, style, svgCache, scene, localTime, duration);
+    }
+  } else {
+    renderSingleSceneVisual(ctx, W, H, style, svgCache, scene, localTime, duration);
+  }
+
+  // Subtle bottom readability scrim for story beats before drawing crisp captions on top
+  if (scene.template === 'story_beat' && scene.narration && scene.narration.trim()) {
+    const botScrim = ctx.createLinearGradient(0, H * 0.72, 0, H);
+    botScrim.addColorStop(0, 'transparent');
+    botScrim.addColorStop(1, hexToRgba(style.palette.background, 0.72));
+    ctx.save();
+    ctx.fillStyle = botScrim;
+    ctx.fillRect(0, H * 0.72, W, H * 0.28);
+    ctx.restore();
   }
 
   renderCaptions(ctx, W, H, style, scene.narration, localTime, duration);

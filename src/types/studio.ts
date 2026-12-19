@@ -1,9 +1,20 @@
 export type TemplateType =
+  | 'story_beat'
   | 'title_hook'
   | 'diagram_callout'
   | 'split_comparison'
   | 'step_timeline'
   | 'metric_counter';
+
+export type TransitionType = 'cut' | 'fade' | 'pan_left' | 'zoom_through';
+
+export type CameraFraming =
+  | 'wide'
+  | 'medium'
+  | 'close_up'
+  | 'pan_left'
+  | 'pan_right'
+  | 'slow_zoom_in';
 
 export type BackgroundTheme =
   | 'auto'
@@ -104,6 +115,9 @@ export interface TimelineStep {
 export interface SceneItem {
   id: string;
   template: TemplateType;
+  beat_role?: string;
+  transition?: TransitionType;
+  camera?: CameraFraming;
   background_theme?: BackgroundTheme;
   heading: string;
   subtext: string;
@@ -123,6 +137,7 @@ export interface SceneItem {
 
 export interface ProjectData {
   title: string;
+  target_duration_sec?: number;
   assets: Record<string, string>;
   scenes: SceneItem[];
 }
@@ -130,6 +145,7 @@ export interface ProjectData {
 export interface AISettings {
   provider: AIProvider;
   targetLanguage: TargetLanguage;
+  targetDurationSec: number;
   ollamaUrl: string;
   ollamaModel: string;
   geminiKey: string;

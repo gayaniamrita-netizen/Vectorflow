@@ -4,11 +4,14 @@ import {
   buildStrictAIPrompt,
   clamp,
   classifyAssetCategory,
+  computeCameraTransform,
+  computeDurationPacing,
   computePlacementTransform,
   containsSinhala,
   easeOutCubic,
   easeOutExpo,
   extractJsonFromAIResponse,
+  fitScenesToTargetDuration,
   formatTime,
   getEffectiveFontFamily,
   getPlacementPathCoords,
@@ -204,7 +207,9 @@ test('normalizeProject handles path motion, action, background_theme, and legacy
   const normalized = normalizeProject(legacy);
   assert.equal(normalized.title, 'Legacy Test');
   assert.equal(normalized.scenes[0].background_theme, 'tunnel_rock');
-  assert.equal(normalized.scenes[0].template, 'title_hook');
+  assert.equal(normalized.scenes[0].template, 'story_beat');
+  assert.equal(normalized.scenes[0].transition, 'fade');
+  assert.equal(normalized.scenes[0].camera, 'wide');
   assert.equal(normalized.scenes[0].duration_sec, 0.5);
   assert.equal(normalized.scenes[0].placements[0].from_x, 0.1);
   assert.equal(normalized.scenes[0].placements[0].to_x, 0.9);
@@ -215,16 +220,41 @@ test('normalizeProject handles path motion, action, background_theme, and legacy
 
 test('timeline helpers calculate durations, offsets, and active scene accurately', () => {
   const total = getTotalDuration(DEFAULT_PROJECT.scenes);
-  assert.equal(total, 25.5);
+  assert.equal(total, 30);
   assert.equal(getSceneStartTime(DEFAULT_PROJECT.scenes, 0), 0);
-  assert.equal(getSceneStartTime(DEFAULT_PROJECT.scenes, 1), 4.5);
-  assert.equal(getSceneStartTime(DEFAULT_PROJECT.scenes, 2), 10);
+  assert.equal(getSceneStartTime(DEFAULT_PROJECT.scenes, 1), 5.5);
+  assert.equal(getSceneStartTime(DEFAULT_PROJECT.scenes, 2), 12);
 
-  const info = getSceneAtTime(DEFAULT_PROJECT.scenes, 5.5);
+  const info = getSceneAtTime(DEFAULT_PROJECT.scenes, 6.5);
   assert.ok(info);
   assert.equal(info.index, 1);
   assert.equal(info.localTime, 1);
   assert.equal(formatTime(65.4), '01:05.4');
+});
+
+test('computeDurationPacing and fitScenesToTargetDuration scale accurately', () => {
+  const en60 = computeDurationPacing(60, 'en');
+  assert.equal(en60.targetDurationSec, 60);
+  assert.ok(en60.recommendedScenes >= 7 && en60.recommendedScenes <= 12);
+  assert.ok(en60.totalWords > 100);
+
+  const si60 = computeDurationPacing(60, 'si');
+  assert.ok(si60.totalWords < en60.totalWords);
+
+  const fitted = fitScenesToTargetDuration(DEFAULT_PROJECT.scenes, 90);
+  assert.equal(getTotalDuration(fitted), 90);
+  assert.ok(fitted.every((sc) => sc.duration_sec >= 0.5));
+
+  const fittedShort = fitScenesToTargetDuration(DEFAULT_PROJECT.scenes, 15);
+  assert.equal(getTotalDuration(fittedShort), 15);
+});
+
+test('computeCameraTransform applies smooth pan and zoom framing', () => {
+  const close = computeCameraTransform('close_up', 0, 1080, 1920);
+  assert.ok(close.scale > 1.1);
+  const panStart = computeCameraTransform('pan_left', 0, 1080, 1920);
+  const panEnd = computeCameraTransform('pan_left', 1, 1080, 1920);
+  assert.ok(panStart.translateX > panEnd.translateX);
 });
 
 test('computePlacementTransform animates zoom_in, walk, and static accurately', () => {
@@ -253,8 +283,13 @@ test('extractJsonFromAIResponse handles markdown fences and surrounding prose', 
   assert.equal(parsed.title, 'Demo');
 });
 
-test('buildStrictAIPrompt embeds Sinhala rule, path coordinates, and character-matched actions', () => {
-  const { systemPrompt, userPrompt } = buildStrictAIPrompt(DEFAULT_STYLE, 'Tunnel Boring', 30, 'si');
+test('buildStrictAIPrompt embeds storytelling arc, duration pacing, Sinhala rule, and character actions', () => {
+  const { systemPrompt, userPrompt } = buildStrictAIPrompt(DEFAULT_STYLE, 'Tunnel Boring', 90, 'si');
+  assert.ok(systemPrompt.includes('story_beat'));
+  assert.ok(systemPrompt.includes('Opening Moment'));
+  assert.ok(systemPrompt.includes('transition'));
+  assert.ok(systemPrompt.includes('camera'));
+  assert.ok(systemPrompt.includes('90 seconds'));
   assert.ok(systemPrompt.includes('SINHALA'));
   assert.ok(systemPrompt.includes('from_x'));
   assert.ok(systemPrompt.includes('to_x'));
@@ -263,6 +298,7 @@ test('buildStrictAIPrompt embeds Sinhala rule, path coordinates, and character-m
   assert.ok(systemPrompt.includes('walk'));
   assert.ok(systemPrompt.includes('background_theme'));
   assert.ok(userPrompt.includes('Sinhala'));
+  assert.ok(userPrompt.includes('90-second'));
 });
 
 test('parseGeminiModelsList filters generateContent models, strips prefix, dedupes, and sorts', () => {
