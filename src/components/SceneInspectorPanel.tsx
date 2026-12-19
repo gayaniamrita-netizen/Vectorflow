@@ -24,6 +24,7 @@ import {
 } from '../utils/defaults';
 import { PUPPETCAST_BEDS, PUPPETCAST_SHOTS } from '../utils/skills';
 import { playSfxOneShot } from '../utils/sfxSynth';
+import { classifySVGAsset, generateSFXParamsFromPrompt, sfxEngine } from '../utils/sfxEngine';
 import { autoDirectSceneFromScript, resolveBackgroundTheme } from '../utils/studioLogic';
 
 const EXPRESSION_OPTIONS: ReadonlyArray<{ value: CharacterExpression; label: string }> = [
@@ -1230,6 +1231,56 @@ export function SceneInspectorPanel({
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
                   />
                 </div>
+
+                {(() => {
+                  const tag = classifySVGAsset({
+                    id: p.asset_id,
+                    label: p.label,
+                    prompt: p.sfx_prompt,
+                  });
+                  return (
+                    <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] text-sky-300">
+                          SFX Tag: <strong className="font-mono text-emerald-300">{tag.category}</strong>
+                        </span>
+                        <label className="inline-flex items-center gap-1 text-[10.5px] text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={p.sfx_auto !== false}
+                            onChange={(e) => updatePlacement(pi, { sfx_auto: e.target.checked })}
+                            className="accent-sky-500"
+                          />
+                          <span>Auto SFX</span>
+                        </label>
+                      </div>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          aria-label={`Asset ${pi + 1} custom SFX prompt`}
+                          value={p.sfx_prompt || ''}
+                          onChange={(e) => updatePlacement(pi, { sfx_prompt: e.target.value })}
+                          placeholder="Custom SFX prompt (e.g., fast marker squeak)"
+                          className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white focus:outline-none focus:border-sky-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const params = (p.sfx_prompt || '').trim()
+                              ? generateSFXParamsFromPrompt(p.sfx_prompt || '')
+                              : undefined;
+                            updatePlacement(pi, { sfx_custom_params: params });
+                            await sfxEngine.unlock();
+                            sfxEngine.playEntry(tag.category, 0.34, params);
+                          }}
+                          className="px-2 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-[10.5px] font-semibold text-white whitespace-nowrap transition"
+                        >
+                          Map &amp; Test
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             ))}
           </div>

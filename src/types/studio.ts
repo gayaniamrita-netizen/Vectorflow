@@ -216,6 +216,9 @@ export interface Placement {
   action_cues?: AssetActionCue[];
   depth_3d?: number; // 0..1 volumetric shadow/rim lighting intensity
   realism_mode?: 'auto' | 'stylized_3d' | 'flat';
+  sfx_auto?: boolean;
+  sfx_prompt?: string;
+  sfx_custom_params?: SFXCustomParams;
 }
 
 export interface TimelineStep {
@@ -285,6 +288,27 @@ export interface SceneSfxCue {
   volume: number; // 0..1
   reason?: string;
   asset_id?: string;
+}
+
+export type SFXCategory = 'vehicle' | 'diagram' | 'ui' | 'character' | 'tech' | 'default';
+
+export type SFXWaveform = 'noise' | 'sine' | 'triangle' | 'sawtooth';
+
+export interface SFXCustomParams {
+  waveform: SFXWaveform;
+  baseFreq: number;
+  filterFreq: number;
+  qFactor: number;
+  attack: number;
+  decay: number;
+  modulateByVelocity: boolean;
+}
+
+export interface AssetSFXOverride {
+  autoGenerate?: boolean;
+  prompt?: string;
+  category?: SFXCategory;
+  params?: SFXCustomParams;
 }
 
 export interface SceneDirectorNotes {
@@ -394,6 +418,10 @@ export interface ProjectData {
   format?: VideoFormat;
   paper_grain?: boolean;
   wpm?: number;
+  sfx_auto_generate?: boolean;
+  sfx_master_volume?: number;
+  sfx_muted?: boolean;
+  sfx_asset_overrides?: Record<string, AssetSFXOverride>;
   assets: Record<string, string>;
   scenes: SceneItem[];
 }

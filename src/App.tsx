@@ -15,11 +15,13 @@ import {
   SlidersHorizontal,
   Sparkles,
   Volume2,
+  VolumeX,
   Wand2,
   X,
 } from 'lucide-react';
 import type {
   AISettings,
+  AssetSFXOverride,
   DirectorId,
   DirectorReport,
   ProjectData,
@@ -70,6 +72,11 @@ import {
   startSfxBed,
   stopSfxBed,
 } from './utils/sfxSynth';
+import {
+  sfxEngine,
+  syncMasterTimelineSFX,
+  type TimelinePlacementPrevState,
+} from './utils/sfxEngine';
 import { renderFrameAtTime, syncSvgCache, type SvgCacheEntry } from './utils/canvasRenderer';
 import { normalizeStyleId, STYLE_OPTIONS } from './utils/styleRenderers';
 import { SceneListPanel } from './components/SceneListPanel';
@@ -126,7 +133,18 @@ export default function App() {
     const proj = normalizeProject(loadJsonStorage(STORAGE_KEYS.PROJECT, DEFAULT_PROJECT));
     return normalizeStyleId(proj.style_id || 'clean_vector');
   });
-  const [sfxEnabled, setSfxEnabled] = useState(true);
+  const [sfxEnabled, setSfxEnabled] = useState<boolean>(() => {
+    const proj = normalizeProject(loadJsonStorage(STORAGE_KEYS.PROJECT, DEFAULT_PROJECT));
+    return proj.sfx_auto_generate !== false;
+  });
+  const [sfxMuted, setSfxMuted] = useState<boolean>(() => {
+    const proj = normalizeProject(loadJsonStorage(STORAGE_KEYS.PROJECT, DEFAULT_PROJECT));
+    return Boolean(proj.sfx_muted);
+  });
+  const [sfxMasterVolume, setSfxMasterVolume] = useState<number>(() => {
+    const proj = normalizeProject(loadJsonStorage(STORAGE_KEYS.PROJECT, DEFAULT_PROJECT));
+    return proj.sfx_master_volume ?? 0.72;
+  });
   const [aiInitialTopic, setAIInitialTopic] = useState('');
 
   const allSkills = useMemo(() => [...BUILTIN_SKILLS, ...customSkills], [customSkills]);
@@ -170,6 +188,7 @@ export default function App() {
   const lastSfxSceneIdxRef = useRef<number>(-1);
   const triggeredSfxRef = useRef<Set<string>>(new Set());
   const sfxEnabledRef = useRef<boolean>(sfxEnabled);
+  const prevSfxPosRef = useRef<Map<string, TimelinePlacementPrevState>>(new Map());
 
   const [exportState, setExportState] = useState({
     open: false,
@@ -257,6 +276,19 @@ export default function App() {
     saveJsonStorage(STORAGE_KEYS.PROJECT, projectData);
   }, [projectData]);
 
+  // Keep Procedural SFX Engine synchronized with UI state
+  useEffect(() => {
+    sfxEngine.setMuted(sfxMuted);
+  }, [sfxMuted]);
+
+  useEffect(() => {
+    sfxEngine.setMasterVolume(sfxMasterVolume);
+  }, [sfxMasterVolume]);
+
+  useEffect(() => {
+    sfxEngine.setAutoGenerate(sfxEnabled);
+  }, [sfxEnabled]);
+
   useEffect(() => {
     saveJsonStorage(STORAGE_KEYS.AI, aiSettings);
   }, [aiSettings]);
@@ -321,6 +353,8 @@ export default function App() {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       if (audioObjectUrlRef.current) URL.revokeObjectURL(audioObjectUrlRef.current);
       stopSfxBed();
+      sfxEngine.stopAllLoops();
+      prevSfxPosRef.current.clear();
       if (typeof window !== 'undefined' && window.speechSynthesis) {
         try {
           window.speechSynthesis.cancel();
@@ -371,18 +405,25 @@ export default function App() {
     }
   }, []);
 
-  const triggerSceneSfx = useCallback((sceneIdx: number, localTime: number) => {
-    if (!sfxEnabledRef.current) return;
+  const triggerSceneSfx = useCallback((sceneIdx: number, localTime: number, duration: number) => {
     const sc = projectRef.current.scenes[sceneIdx];
     if (!sc) return;
+
     if (lastSfxSceneIdxRef.current !== sceneIdx) {
       triggeredSfxRef.current.clear();
+      prevSfxPosRef.current.clear();
+      sfxEngine.stopAllLoops();
       lastSfxSceneIdxRef.current = sceneIdx;
-      startSfxBed(sc.sfx_bed || 'none', 0.06);
-      if (sc.sfx_hit && sc.sfx_hit !== 'none') {
-        playSfxOneShot(sc.sfx_hit, 0.22);
+      if (sfxEnabledRef.current && !sfxMuted) {
+        startSfxBed(sc.sfx_bed || 'none', 0.06);
+        if (sc.sfx_hit && sc.sfx_hit !== 'none') {
+          playSfxOneShot(sc.sfx_hit, 0.22);
+        }
       }
     }
+
+    if (!sfxEnabledRef.current || sfxMuted) return;
+
     const events = collectSceneSfxEvents(sc);
     for (const ev of events) {
       if (localTime >= ev.time && !triggeredSfxRef.current.has(ev.id)) {
@@ -390,7 +431,20 @@ export default function App() {
         playSfxOneShot(ev.sfx, ev.volume);
       }
     }
-  }, []);
+
+    const canvasW = projectRef.current.format === 'long' ? 1920 : styleRef.current.width;
+    const canvasH = projectRef.current.format === 'long' ? 1080 : styleRef.current.height;
+    syncMasterTimelineSFX(
+      sfxEngine,
+      projectRef.current,
+      sc,
+      localTime,
+      duration,
+      canvasW,
+      canvasH,
+      prevSfxPosRef.current,
+    );
+  }, [sfxMuted]);
 
   const pausePlayback = useCallback(() => {
     playingRef.current = false;
@@ -405,8 +459,10 @@ export default function App() {
     }
     cancelBrowserSpeech();
     stopSfxBed();
+    sfxEngine.stopAllLoops();
     lastSfxSceneIdxRef.current = -1;
     triggeredSfxRef.current.clear();
+    prevSfxPosRef.current.clear();
   }, [cancelBrowserSpeech]);
 
   const seekTo = useCallback(
@@ -417,6 +473,8 @@ export default function App() {
       setCurrentTime(nextTime);
       lastSfxSceneIdxRef.current = -1;
       triggeredSfxRef.current.clear();
+      sfxEngine.stopAllLoops();
+      prevSfxPosRef.current.clear();
       if (audioElementRef.current) {
         audioElementRef.current.currentTime = Math.min(
           nextTime,
@@ -456,7 +514,7 @@ export default function App() {
       if (info) {
         setSelectedSceneIndex((prev) => (prev === info.index ? prev : info.index));
         speakSceneIfEnabled(info.index);
-        triggerSceneSfx(info.index, info.localTime);
+        triggerSceneSfx(info.index, info.localTime, info.duration);
       }
 
       rafRef.current = requestAnimationFrame(tick);
@@ -469,12 +527,14 @@ export default function App() {
     if (timeRef.current >= getTotalDuration(projectRef.current.scenes)) {
       seekTo(0);
     }
+    void sfxEngine.unlock();
     playingRef.current = true;
     setIsPlaying(true);
     lastTsRef.current = null;
     lastSpokenSceneIdxRef.current = -1;
     lastSfxSceneIdxRef.current = -1;
     triggeredSfxRef.current.clear();
+    prevSfxPosRef.current.clear();
     const info = getSceneAtTime(projectRef.current.scenes, timeRef.current);
     const audio = audioElementRef.current;
     if (audio) {
@@ -486,7 +546,7 @@ export default function App() {
     } else if (info) {
       speakSceneIfEnabled(info.index);
     }
-    if (info) triggerSceneSfx(info.index, info.localTime);
+    if (info) triggerSceneSfx(info.index, info.localTime, info.duration);
     rafRef.current = requestAnimationFrame(tick);
   }, [seekTo, speakSceneIfEnabled, tick, triggerSceneSfx]);
 
@@ -521,6 +581,15 @@ export default function App() {
       }
       projectRef.current = normalized;
       setProjectData(normalized);
+      if (normalized.sfx_auto_generate !== undefined) {
+        setSfxEnabled(normalized.sfx_auto_generate);
+      }
+      if (normalized.sfx_muted !== undefined) {
+        setSfxMuted(normalized.sfx_muted);
+      }
+      if (normalized.sfx_master_volume !== undefined) {
+        setSfxMasterVolume(normalized.sfx_master_volume);
+      }
       setSelectedSceneIndex(0);
       setSelectedAssetKey(Object.keys(normalized.assets)[0] || null);
       const start = normalized.scenes.length > 0 ? Math.min(0.65, normalized.scenes[0].duration_sec) : 0;
@@ -1225,6 +1294,85 @@ export default function App() {
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Project</span>
             </button>
+            <div
+              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-800/90 border border-slate-700 shrink-0"
+              title="Master Procedural SFX Controls"
+            >
+              <button
+                type="button"
+                data-testid="master-sfx-mute-btn"
+                aria-label={sfxMuted ? 'Unmute procedural SFX' : 'Mute procedural SFX'}
+                onClick={() => {
+                  const nextMuted = !sfxMuted;
+                  setSfxMuted(nextMuted);
+                  if (nextMuted) sfxEngine.stopAllLoops();
+                  else void sfxEngine.unlock();
+                  setProjectData((prev) => {
+                    const next = { ...prev, sfx_muted: nextMuted };
+                    projectRef.current = next;
+                    return next;
+                  });
+                }}
+                className={`p-1 rounded transition ${
+                  sfxMuted
+                    ? 'bg-rose-500/20 text-rose-300'
+                    : 'text-emerald-300 hover:bg-slate-700'
+                }`}
+              >
+                {sfxMuted ? (
+                  <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+              </button>
+              <input
+                type="range"
+                data-testid="master-sfx-volume-slider"
+                aria-label="Master SFX Volume"
+                min={0}
+                max={1}
+                step={0.05}
+                value={sfxMuted ? 0 : sfxMasterVolume}
+                onChange={(e) => {
+                  const nextVol = Number(e.target.value);
+                  setSfxMasterVolume(nextVol);
+                  if (nextVol > 0 && sfxMuted) setSfxMuted(false);
+                  setProjectData((prev) => {
+                    const next = {
+                      ...prev,
+                      sfx_master_volume: nextVol,
+                      sfx_muted: nextVol > 0 ? false : prev.sfx_muted,
+                    };
+                    projectRef.current = next;
+                    return next;
+                  });
+                }}
+                className="w-14 accent-emerald-400 cursor-pointer h-1.5 bg-slate-900 rounded-lg"
+              />
+              <button
+                type="button"
+                data-testid="master-sfx-auto-toggle"
+                aria-pressed={sfxEnabled}
+                onClick={() => {
+                  const nextAuto = !sfxEnabled;
+                  setSfxEnabled(nextAuto);
+                  if (!nextAuto) sfxEngine.stopAllLoops();
+                  else void sfxEngine.unlock();
+                  setProjectData((prev) => {
+                    const next = { ...prev, sfx_auto_generate: nextAuto };
+                    projectRef.current = next;
+                    return next;
+                  });
+                }}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition whitespace-nowrap ${
+                  sfxEnabled
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                    : 'bg-slate-900 text-slate-400 border border-slate-700'
+                }`}
+              >
+                Auto SFX
+              </button>
+            </div>
             <PWAInstallButton compact />
           </div>
 
@@ -1726,10 +1874,26 @@ export default function App() {
               <AssetsInspectorPanel
                 assets={projectData.assets}
                 selectedAssetKey={selectedAssetKey}
+                sfxAssetOverrides={projectData.sfx_asset_overrides}
+                aiSettings={aiSettings}
                 onSelectAsset={setSelectedAssetKey}
                 onCreateAsset={handleCreateAsset}
                 onUpdateAsset={handleUpdateAsset}
                 onRequestDeleteAsset={handleRequestDeleteAsset}
+                onUpdateAssetSFX={(key: string, patch: AssetSFXOverride) => {
+                  setProjectData((prev) => {
+                    const currentOverrides = prev.sfx_asset_overrides || {};
+                    const next = {
+                      ...prev,
+                      sfx_asset_overrides: {
+                        ...currentOverrides,
+                        [key]: { ...currentOverrides[key], ...patch },
+                      },
+                    };
+                    projectRef.current = next;
+                    return next;
+                  });
+                }}
               />
             </div>
           </div>

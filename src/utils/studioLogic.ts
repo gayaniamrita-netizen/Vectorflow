@@ -23,6 +23,8 @@ import type {
   SceneDirectorNotes,
   SceneItem,
   SceneSfxCue,
+  SFXCustomParams,
+  SFXWaveform,
   SfxOneShotType,
   StyleConfig,
   StyleId,
@@ -30,6 +32,8 @@ import type {
   TemplateType,
   TransitionType,
   WordTiming,
+  AssetSFXOverride,
+  SFXCategory,
 } from '../types/studio';
 import {
   ANIMATIONS,
@@ -642,6 +646,28 @@ export function normalizeProject(raw: unknown): ProjectData {
       if (p.realism_mode === 'auto' || p.realism_mode === 'stylized_3d' || p.realism_mode === 'flat') {
         placement.realism_mode = p.realism_mode;
       }
+      if (typeof p.sfx_auto === 'boolean') {
+        placement.sfx_auto = p.sfx_auto;
+      }
+      if (typeof p.sfx_prompt === 'string' && p.sfx_prompt.trim()) {
+        placement.sfx_prompt = p.sfx_prompt.trim();
+      }
+      if (p.sfx_custom_params && typeof p.sfx_custom_params === 'object') {
+        const sp = p.sfx_custom_params as Record<string, unknown>;
+        const wf: SFXWaveform =
+          sp.waveform === 'sine' || sp.waveform === 'triangle' || sp.waveform === 'sawtooth' || sp.waveform === 'noise'
+            ? sp.waveform
+            : 'noise';
+        placement.sfx_custom_params = {
+          waveform: wf,
+          baseFreq: clamp(Number(sp.baseFreq ?? 360), 40, 4000),
+          filterFreq: clamp(Number(sp.filterFreq ?? 1200), 80, 12000),
+          qFactor: clamp(Number(sp.qFactor ?? 2.2), 0.3, 18),
+          attack: clamp(Number(sp.attack ?? 0.04), 0.005, 1.0),
+          decay: clamp(Number(sp.decay ?? 0.3), 0.03, 2.5),
+          modulateByVelocity: Boolean(sp.modulateByVelocity ?? true),
+        };
+      }
       if (Array.isArray(p.action_cues)) {
         const parsedCues: AssetActionCue[] = p.action_cues
           .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
@@ -963,6 +989,51 @@ export function normalizeProject(raw: unknown): ProjectData {
     const sum = getTotalDuration(proj.scenes);
     if (sum > 0) {
       proj.target_duration_sec = Math.round(clamp(sum, 10, 600));
+    }
+  }
+
+  if (typeof input.sfx_auto_generate === 'boolean') {
+    proj.sfx_auto_generate = input.sfx_auto_generate;
+  }
+  if (input.sfx_master_volume !== undefined && Number.isFinite(Number(input.sfx_master_volume))) {
+    proj.sfx_master_volume = clamp(Number(input.sfx_master_volume), 0, 1);
+  }
+  if (typeof input.sfx_muted === 'boolean') {
+    proj.sfx_muted = input.sfx_muted;
+  }
+  if (input.sfx_asset_overrides && typeof input.sfx_asset_overrides === 'object') {
+    const cleanOverrides: Record<string, AssetSFXOverride> = {};
+    for (const [k, rawOv] of Object.entries(input.sfx_asset_overrides as Record<string, unknown>)) {
+      if (!rawOv || typeof rawOv !== 'object') continue;
+      const ov = rawOv as Record<string, unknown>;
+      const validCats: ReadonlyArray<SFXCategory> = ['vehicle', 'diagram', 'ui', 'character', 'tech', 'default'];
+      const entry: AssetSFXOverride = {};
+      if (typeof ov.autoGenerate === 'boolean') entry.autoGenerate = ov.autoGenerate;
+      if (typeof ov.prompt === 'string' && ov.prompt.trim()) entry.prompt = ov.prompt.trim();
+      if (typeof ov.category === 'string' && (validCats as readonly string[]).includes(ov.category)) {
+        entry.category = ov.category as SFXCategory;
+      }
+      if (ov.params && typeof ov.params === 'object') {
+        const sp = ov.params as Record<string, unknown>;
+        const wf: SFXWaveform =
+          sp.waveform === 'sine' || sp.waveform === 'triangle' || sp.waveform === 'sawtooth' || sp.waveform === 'noise'
+            ? sp.waveform
+            : 'noise';
+        const params: SFXCustomParams = {
+          waveform: wf,
+          baseFreq: clamp(Number(sp.baseFreq ?? 360), 40, 4000),
+          filterFreq: clamp(Number(sp.filterFreq ?? 1200), 80, 12000),
+          qFactor: clamp(Number(sp.qFactor ?? 2.2), 0.3, 18),
+          attack: clamp(Number(sp.attack ?? 0.04), 0.005, 1.0),
+          decay: clamp(Number(sp.decay ?? 0.3), 0.03, 2.5),
+          modulateByVelocity: Boolean(sp.modulateByVelocity ?? true),
+        };
+        entry.params = params;
+      }
+      cleanOverrides[k] = entry;
+    }
+    if (Object.keys(cleanOverrides).length > 0) {
+      proj.sfx_asset_overrides = cleanOverrides;
     }
   }
 
