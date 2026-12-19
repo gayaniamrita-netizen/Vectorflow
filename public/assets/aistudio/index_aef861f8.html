@@ -1,0 +1,2740 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VectorFlow Studio — 2D Flat-Vector Explainer Video Editor</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 h-screen w-screen overflow-hidden flex flex-col select-none font-sans antialiased">
+
+  <!-- Top Toolbar -->
+  <header class="h-14 shrink-0 bg-slate-900 border-b border-slate-800 px-3 flex items-center justify-between gap-2 overflow-x-auto">
+    <div class="flex items-center gap-2.5 shrink-0">
+      <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-amber-500 flex items-center justify-center font-black text-slate-950 text-sm shadow-lg shadow-indigo-500/20">
+        VF
+      </div>
+      <div>
+        <h1 class="text-sm font-bold tracking-tight text-white leading-none">VectorFlow Studio</h1>
+        <p class="text-[11px] text-slate-400 leading-none mt-0.5">Offline 9:16 Flat-Vector Explainer</p>
+      </div>
+    </div>
+
+    <!-- Dual JSON & Project Actions -->
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button id="btnOpenStyleModal" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition" title="Load, edit, or lock Style JSON">
+        <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+        Style JSON
+      </button>
+      <button id="btnOpenProjectModal" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition" title="Load or paste Project Scenes & Assets JSON">
+        <span class="w-2 h-2 rounded-full bg-indigo-400"></span>
+        Project JSON
+      </button>
+      <button id="btnNewProjectKeepStyle" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-emerald-300 transition" title="Clear scenes & assets while keeping loaded Style JSON">
+        + New Project (Keep Style)
+      </button>
+      <div class="w-px h-5 bg-slate-800 mx-1"></div>
+      <button id="btnOpenAIModal" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white flex items-center gap-1.5 shadow-sm shadow-indigo-500/30 transition">
+        <span>✨ AI Generator</span>
+        <span id="aiProviderBadge" class="px-1.5 py-0.5 rounded bg-indigo-950/70 text-[10px] text-indigo-200 uppercase">Manual</span>
+      </button>
+    </div>
+
+    <!-- Audio & Export Actions -->
+    <div class="flex items-center gap-1.5 shrink-0">
+      <label class="cursor-pointer px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition" title="Upload MP3 or WAV voiceover">
+        <span>🎵</span>
+        <span id="audioLabel" class="max-w-[110px] truncate">Upload Audio</span>
+        <input id="audioFileInput" type="file" accept="audio/*" class="hidden" />
+      </label>
+      <button id="btnClearAudio" class="hidden px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/60 border border-slate-700 text-xs text-rose-300 transition" title="Remove audio">✕</button>
+
+      <div class="w-px h-5 bg-slate-800 mx-1"></div>
+
+      <button id="btnDownloadStyle" class="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-300 transition" title="Download explainer-video-skill.json">↓ Style</button>
+      <button id="btnDownloadProject" class="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-300 transition" title="Download project-scenes.json">↓ Project</button>
+      <button id="btnExportWebm" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shadow-sm shadow-emerald-500/20 flex items-center gap-1.5 transition">
+        <span>🎬 Export .webm</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main 3-Column Workspace -->
+  <main class="flex-1 min-h-0 flex overflow-hidden">
+
+    <!-- LEFT PANEL: Scene List -->
+    <aside class="w-64 lg:w-72 shrink-0 bg-slate-900/70 border-r border-slate-800 flex flex-col min-h-0">
+      <div class="p-3 border-b border-slate-800 flex items-center justify-between">
+        <div>
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Scenes</h2>
+          <p id="sceneCountMeta" class="text-[11px] text-slate-500 mt-0.5">0 scenes • 0.0s</p>
+        </div>
+        <button id="btnAddScene" class="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition">
+          + Add Scene
+        </button>
+      </div>
+      <div id="sceneListContainer" class="flex-1 overflow-y-auto p-2 space-y-2">
+        <!-- Populated via JS -->
+      </div>
+    </aside>
+
+    <!-- CENTER PREVIEW: 9:16 Live Canvas & Timeline Controls -->
+    <section class="flex-1 min-w-0 min-h-0 bg-slate-950 flex flex-col">
+      <!-- Canvas Stage -->
+      <div class="flex-1 min-h-0 w-full flex items-center justify-center p-4 relative overflow-hidden">
+        <canvas id="previewCanvas" width="1080" height="1920" class="max-h-full max-w-full aspect-[9/16] rounded-2xl shadow-2xl shadow-black/80 border border-slate-800 bg-slate-900"></canvas>
+      </div>
+
+      <!-- Transport & Scrubber Bar -->
+      <div class="shrink-0 bg-slate-900/90 border-t border-slate-800 px-4 py-3 space-y-2">
+        <div class="flex items-center gap-3">
+          <button id="btnPlayPause" class="w-9 h-9 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center text-sm font-bold shadow transition" title="Play / Pause (Space)">
+            ▶
+          </button>
+          <button id="btnResetPlayhead" class="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center justify-center text-sm transition" title="Reset to 00:00">
+            ⏮
+          </button>
+
+          <div class="flex-1 flex flex-col gap-1">
+            <input id="timelineScrubber" type="range" min="0" max="10" step="0.033" value="0" class="w-full accent-indigo-500 cursor-pointer h-1.5 bg-slate-800 rounded-lg" />
+            <div id="timelineSegments" class="w-full h-1.5 flex rounded-full overflow-hidden gap-0.5 bg-slate-800/50">
+              <!-- Scene duration segments -->
+            </div>
+          </div>
+
+          <div class="text-xs font-mono text-slate-300 tabular-nums shrink-0 bg-slate-950 border border-slate-800 px-2.5 py-1.5 rounded-lg">
+            <span id="currentTimeReadout">00:00.0</span>
+            <span class="text-slate-600 mx-0.5">/</span>
+            <span id="totalTimeReadout" class="text-slate-400">00:00.0</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT INSPECTOR: Scene Properties & SVG Asset Editor -->
+    <aside class="w-80 lg:w-96 shrink-0 bg-slate-900/70 border-l border-slate-800 flex flex-col min-h-0">
+      <!-- Inspector Tabs -->
+      <div class="flex border-b border-slate-800 bg-slate-900">
+        <button id="tabSceneInspector" class="flex-1 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 border-indigo-500 text-indigo-400 transition">
+          Scene Inspector
+        </button>
+        <button id="tabAssetsInspector" class="flex-1 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition">
+          SVG Assets
+        </button>
+      </div>
+
+      <!-- Tab 1: Scene Inspector -->
+      <div id="panelSceneInspector" class="flex-1 overflow-y-auto p-3 space-y-4">
+        <!-- Populated dynamically -->
+      </div>
+
+      <!-- Tab 2: Assets SVG Editor -->
+      <div id="panelAssetsInspector" class="hidden flex-1 overflow-y-auto p-3 space-y-3">
+        <!-- Populated dynamically -->
+      </div>
+    </aside>
+
+  </main>
+
+  <!-- MODAL: Style JSON (explainer-video-skill.json) -->
+  <div id="modalStyle" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl">
+      <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-bold text-white">Locked Style JSON (explainer-video-skill.json)</h3>
+          <p class="text-xs text-slate-400">Defines palette, aspect ratio, FPS, fonts, stroke width, border radius, and caption pill.</p>
+        </div>
+        <button data-close-modal="modalStyle" class="text-slate-400 hover:text-white text-lg px-2">✕</button>
+      </div>
+      <div class="p-4 flex-1 overflow-y-auto space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div id="stylePalettePreview" class="flex items-center gap-1.5"></div>
+          <div class="flex items-center gap-2">
+            <label class="cursor-pointer px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200">
+              Upload JSON
+              <input id="styleFileInput" type="file" accept=".json,application/json" class="hidden" />
+            </label>
+            <button id="btnResetDefaultStyle" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-amber-300">
+              Reset Default
+            </button>
+          </div>
+        </div>
+        <textarea id="styleJsonTextarea" spellcheck="false" class="w-full h-80 bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-xs text-emerald-300 focus:outline-none focus:border-indigo-500"></textarea>
+        <p id="styleJsonError" class="hidden text-xs text-rose-400"></p>
+      </div>
+      <div class="p-4 border-t border-slate-800 flex justify-end gap-2">
+        <button data-close-modal="modalStyle" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300">Cancel</button>
+        <button id="btnApplyStyleJson" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white">Save & Lock Style</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Project JSON (project-scenes.json) -->
+  <div id="modalProject" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl">
+      <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-bold text-white">Project Scenes & Assets JSON (project-scenes.json)</h3>
+          <p class="text-xs text-slate-400">Paste or upload your assets dictionary and timed scenes array.</p>
+        </div>
+        <button data-close-modal="modalProject" class="text-slate-400 hover:text-white text-lg px-2">✕</button>
+      </div>
+      <div class="p-4 flex-1 overflow-y-auto space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <label class="cursor-pointer px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200">
+            Upload JSON
+            <input id="projectFileInput" type="file" accept=".json,application/json" class="hidden" />
+          </label>
+          <button id="btnLoadDemoProject" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-indigo-300">
+            Load Demo Project
+          </button>
+        </div>
+        <textarea id="projectJsonTextarea" spellcheck="false" class="w-full h-80 bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-xs text-sky-300 focus:outline-none focus:border-indigo-500"></textarea>
+        <p id="projectJsonError" class="hidden text-xs text-rose-400"></p>
+      </div>
+      <div class="p-4 border-t border-slate-800 flex justify-end gap-2">
+        <button data-close-modal="modalProject" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300">Cancel</button>
+        <button id="btnApplyProjectJson" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white">Load Project</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: AI Generator & Provider Settings -->
+  <div id="modalAI" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-3xl max-h-[92vh] flex flex-col shadow-2xl">
+      <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-bold text-white">✨ AI Scene & Flat-Vector Asset Generator</h3>
+          <p class="text-xs text-slate-400">All API keys & settings stay strictly in your browser localStorage.</p>
+        </div>
+        <button data-close-modal="modalAI" class="text-slate-400 hover:text-white text-lg px-2">✕</button>
+      </div>
+
+      <div class="p-4 flex-1 overflow-y-auto space-y-5">
+        <!-- Provider Selector -->
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">1. Select AI Provider</label>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <button type="button" data-provider="ollama" class="ai-provider-btn px-3 py-2 rounded-xl border text-xs font-semibold text-left transition">
+              <div class="text-white">Local Ollama</div>
+              <div class="text-[10px] text-slate-400 font-normal">Free • Private</div>
+            </button>
+            <button type="button" data-provider="gemini" class="ai-provider-btn px-3 py-2 rounded-xl border text-xs font-semibold text-left transition">
+              <div class="text-white">Google Gemini</div>
+              <div class="text-[10px] text-slate-400 font-normal">Direct REST API</div>
+            </button>
+            <button type="button" data-provider="openai" class="ai-provider-btn px-3 py-2 rounded-xl border text-xs font-semibold text-left transition">
+              <div class="text-white">OpenAI-Compatible</div>
+              <div class="text-[10px] text-slate-400 font-normal">Groq / OpenRouter / LM Studio</div>
+            </button>
+            <button type="button" data-provider="manual" class="ai-provider-btn px-3 py-2 rounded-xl border text-xs font-semibold text-left transition">
+              <div class="text-white">Manual / Zero-API</div>
+              <div class="text-[10px] text-slate-400 font-normal">Copy Prompt & Paste JSON</div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Provider Config Panels -->
+        <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 space-y-3">
+          <!-- Ollama -->
+          <div id="configOllama" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Ollama Base URL</label>
+              <input id="inputOllamaUrl" type="text" value="http://localhost:11434" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Model Name (e.g. llama3.2, qwen2.5-coder)</label>
+              <input id="inputOllamaModel" type="text" value="llama3.2" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500" />
+            </div>
+            <p class="sm:col-span-2 text-[11px] text-slate-400">
+              Tip: If running from an HTTPS host like Netlify, start Ollama with <code class="text-amber-300">OLLAMA_ORIGINS=*</code> so browser requests are allowed.
+            </p>
+          </div>
+
+          <!-- Gemini -->
+          <div id="configGemini" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Gemini API Key (saved locally)</label>
+              <input id="inputGeminiKey" type="password" placeholder="AIza..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Gemini Model</label>
+              <select id="inputGeminiModel" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500">
+                <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+                <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+                <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- OpenAI Compatible -->
+          <div id="configOpenAI" class="hidden grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Base URL</label>
+              <input id="inputOpenAIUrl" type="text" placeholder="https://api.openai.com/v1" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">API Key</label>
+              <input id="inputOpenAIKey" type="password" placeholder="sk-..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Model Name</label>
+              <input id="inputOpenAIModel" type="text" placeholder="gpt-4o-mini" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500" />
+            </div>
+          </div>
+
+          <!-- Manual / Zero-API -->
+          <div id="configManual" class="hidden text-xs text-slate-300 space-y-1">
+            <p class="font-semibold text-emerald-300">Zero-API Clipboard Mode Active</p>
+            <p class="text-slate-400">Enter your topic & duration below, click <strong>Copy Prompt</strong>, paste it into any free AI chat (ChatGPT, Claude, Gemini web), then paste the JSON output below.</p>
+          </div>
+        </div>
+
+        <!-- Generate From Topic -->
+        <div class="space-y-3">
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-400">2. Generate From Topic</label>
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div class="sm:col-span-3">
+              <label class="block text-[11px] text-slate-400 mb-1">Video Topic / Concept</label>
+              <input id="inputTopic" type="text" placeholder="e.g., How Compound Interest Multiplies Wealth Over Time" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Target Duration (sec)</label>
+              <input id="inputTargetDuration" type="number" min="10" max="300" value="45" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500" />
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btnGenerateAI" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white flex items-center gap-2 transition">
+              <span id="btnGenerateAISpinner" class="hidden w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"></span>
+              <span id="btnGenerateAILabel">Generate Video Scenes & SVGs</span>
+            </button>
+            <button id="btnCopyManualPrompt" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition">
+              📋 Copy Prompt Only
+            </button>
+            <span id="aiStatusMsg" class="text-xs text-slate-400"></span>
+          </div>
+        </div>
+
+        <!-- Manual Paste Back Area -->
+        <div id="manualPasteSection" class="space-y-2 pt-2 border-t border-slate-800">
+          <div class="flex items-center justify-between">
+            <label class="text-xs font-bold uppercase tracking-wider text-slate-400">Paste AI JSON Response (Manual Import)</label>
+            <button id="btnImportManualJson" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition">
+              Load JSON into Editor
+            </button>
+          </div>
+          <textarea id="manualJsonOutput" placeholder='Paste the JSON returned by your AI chat here: { "assets": {...}, "scenes": [...] }' class="w-full h-36 bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-xs text-sky-300 focus:outline-none focus:border-indigo-500"></textarea>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Export Progress Overlay -->
+  <div id="exportOverlay" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl p-6 w-full max-w-md text-center space-y-4 shadow-2xl">
+      <div class="w-12 h-12 rounded-full border-4 border-emerald-500/20 border-t-emerald-400 animate-spin mx-auto"></div>
+      <div>
+        <h3 class="text-base font-bold text-white">Rendering & Exporting .webm Video</h3>
+        <p id="exportStatusText" class="text-xs text-slate-400 mt-1">Preparing 30 FPS canvas stream...</p>
+      </div>
+      <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+        <div id="exportProgressBar" class="h-full bg-emerald-500 transition-all duration-100" style="width: 0%"></div>
+      </div>
+      <button id="btnCancelExport" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/70 border border-slate-700 text-xs font-medium text-rose-300">
+        Cancel Export
+      </button>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      // =========================================================================
+      // 1. CONSTANTS & DEFAULTS
+      // =========================================================================
+      const STORAGE_KEYS = {
+        STYLE: "efv_style_json_v1",
+        PROJECT: "efv_project_json_v1",
+        AI: "efv_ai_settings_v1"
+      };
+
+      const DEFAULT_STYLE = {
+        name: "Slate Indigo Flat Vector",
+        aspect_ratio: "9:16",
+        width: 1080,
+        height: 1920,
+        fps: 30,
+        palette: {
+          background: "#0b1120",
+          surface: "#162036",
+          primary: "#6366f1",
+          secondary: "#f59e0b",
+          accent: "#10b981",
+          danger: "#f43f5e",
+          text_primary: "#f8fafc",
+          text_muted: "#94a3b8"
+        },
+        fonts: {
+          heading: "Inter, system-ui, -apple-system, sans-serif",
+          body: "Inter, system-ui, -apple-system, sans-serif",
+          mono: "ui-monospace, SFMono-Regular, Menlo, monospace"
+        },
+        stroke_width: 4,
+        border_radius: 28,
+        caption_pill: {
+          background: "rgba(15, 23, 42, 0.92)",
+          border_color: "rgba(148, 163, 184, 0.25)",
+          border_radius: 26,
+          font_size: 44,
+          padding_x: 34,
+          padding_y: 20
+        }
+      };
+
+      const DEFAULT_PROJECT = {
+        title: "Why 2D Vector Explainers Win",
+        assets: {
+          rocket: `<circle cx="100" cy="100" r="82" fill="#1e293b" stroke="#6366f1" stroke-width="4"/><path d="M100 32 C125 60 132 95 126 130 L74 130 C68 95 75 60 100 32 Z" fill="#f8fafc" stroke="#0f172a" stroke-width="4"/><path d="M74 106 L52 134 L76 128 Z" fill="#f59e0b"/><path d="M126 106 L148 134 L124 128 Z" fill="#f59e0b"/><circle cx="100" cy="82" r="14" fill="#6366f1" stroke="#0f172a" stroke-width="4"/><path d="M84 132 L100 164 L116 132 Z" fill="#f43f5e"/>`,
+          brain_chip: `<rect x="44" y="44" width="112" height="112" rx="22" fill="#1e293b" stroke="#6366f1" stroke-width="6"/><rect x="66" y="66" width="68" height="68" rx="12" fill="#6366f1"/><circle cx="100" cy="100" r="16" fill="#f59e0b"/><path d="M70 44 V24 M100 44 V24 M130 44 V24 M70 156 V176 M100 156 V176 M130 156 V176 M44 70 H24 M44 100 H24 M44 130 H24 M156 70 H176 M156 100 H176 M156 130 H176" stroke="#10b981" stroke-width="6" stroke-linecap="round"/>`,
+          document_code: `<rect x="46" y="28" width="108" height="144" rx="16" fill="#f8fafc" stroke="#0f172a" stroke-width="5"/><rect x="64" y="54" width="72" height="12" rx="6" fill="#6366f1"/><rect x="64" y="80" width="54" height="10" rx="5" fill="#94a3b8"/><rect x="64" y="104" width="68" height="10" rx="5" fill="#94a3b8"/><rect x="64" y="128" width="46" height="14" rx="7" fill="#10b981"/>`,
+          clock_fast: `<circle cx="100" cy="108" r="64" fill="#1e293b" stroke="#f43f5e" stroke-width="6"/><rect x="86" y="26" width="28" height="14" rx="5" fill="#f59e0b"/><path d="M100 108 L100 68 M100 108 L130 122" stroke="#f8fafc" stroke-width="7" stroke-linecap="round"/><circle cx="100" cy="108" r="8" fill="#f59e0b"/>`,
+          person_creator: `<circle cx="100" cy="66" r="30" fill="#f59e0b" stroke="#0f172a" stroke-width="5"/><path d="M46 168 C46 124 72 106 100 106 C128 106 154 124 154 168 Z" fill="#6366f1" stroke="#0f172a" stroke-width="5"/><rect x="70" y="132" width="60" height="36" rx="8" fill="#10b981" stroke="#0f172a" stroke-width="4"/>`,
+          chart_growth: `<rect x="28" y="28" width="144" height="144" rx="22" fill="#1e293b" stroke="#10b981" stroke-width="5"/><rect x="48" y="114" width="24" height="38" rx="6" fill="#6366f1"/><rect x="88" y="88" width="24" height="64" rx="6" fill="#f59e0b"/><rect x="128" y="56" width="24" height="96" rx="6" fill="#10b981"/><polygon points="48,96 96,64 138,44 132,32 154,36 144,58 140,48" fill="#f8fafc"/>`
+        },
+        scenes: [
+          {
+            id: "sc_1",
+            template: "title_hook",
+            heading: "Why Flat-Vector Videos Hook Viewers",
+            subtext: "Crisp shapes, clear stories, zero clutter",
+            narration: "Clean flat vector motion grabs attention in the very first second.",
+            duration_sec: 4.5,
+            placements: [
+              { asset_id: "rocket", x: 0.5, y: 0.58, scale: 1.5, animation: "zoom_in", label: "" }
+            ]
+          },
+          {
+            id: "sc_2",
+            template: "diagram_callout",
+            heading: "One JSON Script, Reusable Assets",
+            subtext: "",
+            narration: "Define reusable vector characters once and animate them across every scene.",
+            duration_sec: 5.5,
+            placements: [
+              { asset_id: "brain_chip", x: 0.5, y: 0.44, scale: 1.1, animation: "pulse", label: "Scene Engine" },
+              { asset_id: "document_code", x: 0.25, y: 0.66, scale: 0.85, animation: "slide_right", label: "JSON Script" },
+              { asset_id: "person_creator", x: 0.75, y: 0.66, scale: 0.85, animation: "slide_left", label: "Your Brand" }
+            ]
+          },
+          {
+            id: "sc_3",
+            template: "split_comparison",
+            heading: "Manual Keyframes vs. VectorFlow",
+            left_title: "Slow Timeline",
+            left_text: "Hours tweaking curves & re-exporting",
+            right_title: "Instant Studio",
+            right_text: "Locked style + instant 30 FPS export",
+            narration: "Skip hours of manual keyframing and ship consistent explainers in minutes.",
+            duration_sec: 5.5,
+            placements: [
+              { asset_id: "clock_fast", x: 0.28, y: 0.52, scale: 0.9, animation: "slide_right", label: "Hours" },
+              { asset_id: "rocket", x: 0.72, y: 0.52, scale: 0.9, animation: "slide_left", label: "Minutes" }
+            ]
+          },
+          {
+            id: "sc_4",
+            template: "step_timeline",
+            heading: "Three Steps to Export",
+            steps: [
+              { title: "1. Lock Your Brand Style", detail: "Palette, fonts, and caption pill saved offline" },
+              { title: "2. Generate or Edit Scenes", detail: "Build with AI or tweak placements live" },
+              { title: "3. Export .webm Locally", detail: "Zero server fees, instant HD download" }
+            ],
+            narration: "Lock your style, generate scenes with AI, and export straight from your browser.",
+            duration_sec: 5.5,
+            placements: [
+              { asset_id: "document_code", x: 0.82, y: 0.34, scale: 0.55, animation: "float", label: "" }
+            ]
+          },
+          {
+            id: "sc_5",
+            template: "metric_counter",
+            heading: "Production Speed Boost",
+            metric_value: 10,
+            metric_prefix: "",
+            metric_suffix: "x",
+            metric_label: "Faster Video Turnaround",
+            narration: "Create explainer shorts up to ten times faster with zero recurring costs.",
+            duration_sec: 4.5,
+            placements: [
+              { asset_id: "chart_growth", x: 0.5, y: 0.39, scale: 1.05, animation: "zoom_in", label: "" }
+            ]
+          }
+        ]
+      };
+
+      const DEFAULT_AI_SETTINGS = {
+        provider: "manual",
+        ollamaUrl: "http://localhost:11434",
+        ollamaModel: "llama3.2",
+        geminiKey: "",
+        geminiModel: "gemini-2.5-flash",
+        openaiUrl: "https://api.openai.com/v1",
+        openaiKey: "",
+        openaiModel: "gpt-4o-mini"
+      };
+
+      const TEMPLATES = [
+        { value: "title_hook", label: "Title Hook" },
+        { value: "diagram_callout", label: "Diagram Callout" },
+        { value: "split_comparison", label: "Split Comparison" },
+        { value: "step_timeline", label: "Step Timeline" },
+        { value: "metric_counter", label: "Metric Counter" }
+      ];
+
+      const ANIMATIONS = [
+        { value: "zoom_in", label: "Zoom In" },
+        { value: "slide_left", label: "Slide Left" },
+        { value: "slide_right", label: "Slide Right" },
+        { value: "float", label: "Float" },
+        { value: "pulse", label: "Pulse" },
+        { value: "fade_in", label: "Fade In" }
+      ];
+
+      // =========================================================================
+      // 2. APPLICATION STATE & STORAGE
+      // =========================================================================
+      let styleConfig = loadJsonStorage(STORAGE_KEYS.STYLE, DEFAULT_STYLE);
+      let projectData = normalizeProject(loadJsonStorage(STORAGE_KEYS.PROJECT, DEFAULT_PROJECT));
+      let aiSettings = Object.assign({}, DEFAULT_AI_SETTINGS, loadJsonStorage(STORAGE_KEYS.AI, {}));
+
+      let selectedSceneIndex = 0;
+      let selectedAssetKey = Object.keys(projectData.assets)[0] || null;
+      let activeInspectorTab = "scene";
+
+      let isPlaying = false;
+      let currentTime = 0;
+      let lastFrameTimestamp = null;
+      let rafId = null;
+
+      // Audio state
+      let audioElement = null;
+      let audioObjectUrl = null;
+      let audioArrayBuffer = null;
+      let audioFileName = "";
+
+      // Export state
+      let isExporting = false;
+      let cancelExportFlag = false;
+
+      // SVG Image Cache: assetKey -> { svgHash, img, loaded }
+      const svgImageCache = new Map();
+
+      function loadJsonStorage(key, fallback) {
+        try {
+          const raw = localStorage.getItem(key);
+          if (!raw) return structuredClone(fallback);
+          return JSON.parse(raw);
+        } catch (err) {
+          console.warn("Storage parse failed for", key, err);
+          return structuredClone(fallback);
+        }
+      }
+
+      function saveStyleToStorage() {
+        try {
+          localStorage.setItem(STORAGE_KEYS.STYLE, JSON.stringify(styleConfig));
+        } catch (e) { console.warn(e); }
+      }
+
+      function saveProjectToStorage() {
+        try {
+          localStorage.setItem(STORAGE_KEYS.PROJECT, JSON.stringify(projectData));
+        } catch (e) { console.warn(e); }
+      }
+
+      function saveAISettingsToStorage() {
+        try {
+          localStorage.setItem(STORAGE_KEYS.AI, JSON.stringify(aiSettings));
+        } catch (e) { console.warn(e); }
+      }
+
+      // =========================================================================
+      // 3. NORMALIZATION & SVG IMAGE CACHE
+      // =========================================================================
+      function normalizeSvgMarkup(rawSvg) {
+        let content = String(rawSvg || "").trim();
+        // Strip script tags if any
+        content = content.replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "");
+        if (/^<svg[\s>]/i.test(content)) {
+          // Extract inner content or enforce standard 200x200 viewBox & 400x400 raster size
+          const innerMatch = content.match(/^<svg[^>]*>([\s\S]*)<\/svg>$/i);
+          if (innerMatch) {
+            content = innerMatch[1];
+          }
+        }
+        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="400" height="400">${content}</svg>`;
+      }
+
+      function normalizeProject(raw) {
+        const proj = {
+          title: (raw && raw.title) || "Untitled Explainer",
+          assets: {},
+          scenes: []
+        };
+
+        if (raw && raw.assets && typeof raw.assets === "object") {
+          for (const [k, val] of Object.entries(raw.assets)) {
+            if (typeof val === "string") {
+              proj.assets[k] = val;
+            } else if (val && typeof val === "object" && val.svg) {
+              proj.assets[k] = String(val.svg);
+            }
+          }
+        }
+
+        const rawScenes = Array.isArray(raw && raw.scenes) ? raw.scenes : [];
+        proj.scenes = rawScenes.map((s, idx) => {
+          const placements = [];
+          if (Array.isArray(s.placements) && s.placements.length > 0) {
+            for (const p of s.placements) {
+              placements.push({
+                asset_id: p.asset_id || "",
+                x: clamp(Number(p.x ?? 0.5), 0, 1),
+                y: clamp(Number(p.y ?? 0.52), 0, 1),
+                scale: clamp(Number(p.scale ?? 1.0), 0.1, 4),
+                animation: ANIMATIONS.some(a => a.value === p.animation) ? p.animation : "zoom_in",
+                label: String(p.label ?? "")
+              });
+            }
+          } else if (s.asset_id) {
+            placements.push({
+              asset_id: s.asset_id,
+              x: clamp(Number(s.x ?? 0.5), 0, 1),
+              y: clamp(Number(s.y ?? 0.55), 0, 1),
+              scale: clamp(Number(s.scale ?? 1.2), 0.1, 4),
+              animation: ANIMATIONS.some(a => a.value === s.animation) ? s.animation : "zoom_in",
+              label: String(s.label ?? "")
+            });
+          }
+
+          if (Array.isArray(s.callouts)) {
+            for (const c of s.callouts) {
+              placements.push({
+                asset_id: c.asset_id || "",
+                x: clamp(Number(c.x ?? 0.5), 0, 1),
+                y: clamp(Number(c.y ?? 0.5), 0, 1),
+                scale: clamp(Number(c.scale ?? 0.8), 0.1, 4),
+                animation: c.animation || "fade_in",
+                label: String(c.label || c.text || "")
+              });
+            }
+          }
+
+          return {
+            id: s.id || `sc_${Date.now()}_${idx}`,
+            template: TEMPLATES.some(t => t.value === s.template) ? s.template : "title_hook",
+            heading: String(s.heading || "Scene Heading"),
+            subtext: String(s.subtext || ""),
+            narration: String(s.narration || ""),
+            duration_sec: Math.max(0.5, Number(s.duration_sec) || 4.5),
+            placements,
+            // Template-specific optional properties
+            left_title: String(s.left_title || "Before"),
+            left_text: String(s.left_text || "Traditional approach"),
+            right_title: String(s.right_title || "After"),
+            right_text: String(s.right_text || "Optimized workflow"),
+            steps: Array.isArray(s.steps) ? s.steps.map(st => ({
+              title: String(st.title || "Step"),
+              detail: String(st.detail || "")
+            })) : [
+              { title: "Step 1", detail: "Start with a clear hook" },
+              { title: "Step 2", detail: "Explain the core insight" },
+              { title: "Step 3", detail: "Deliver the payoff" }
+            ],
+            metric_value: Number.isFinite(Number(s.metric_value)) ? Number(s.metric_value) : 95,
+            metric_prefix: String(s.metric_prefix ?? ""),
+            metric_suffix: String(s.metric_suffix ?? "%"),
+            metric_label: String(s.metric_label || "Performance Gain")
+          };
+        });
+
+        return proj;
+      }
+
+      function rebuildSvgCache(onAnyLoad) {
+        const currentKeys = new Set(Object.keys(projectData.assets));
+        for (const cachedKey of svgImageCache.keys()) {
+          if (!currentKeys.has(cachedKey)) svgImageCache.delete(cachedKey);
+        }
+
+        for (const [assetId, rawSvg] of Object.entries(projectData.assets)) {
+          const fullSvg = normalizeSvgMarkup(rawSvg);
+          const existing = svgImageCache.get(assetId);
+          if (existing && existing.svgMarkup === fullSvg) continue;
+
+          const encoded = "data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(fullSvg)));
+          const img = new Image();
+          const entry = { svgMarkup: fullSvg, img, loaded: false };
+          img.onload = () => {
+            entry.loaded = true;
+            if (onAnyLoad) onAnyLoad();
+          };
+          img.onerror = () => {
+            console.warn("Failed to rasterize SVG asset:", assetId);
+          };
+          img.src = encoded;
+          svgImageCache.set(assetId, entry);
+        }
+      }
+
+      // =========================================================================
+      // 4. DOM REFERENCES
+      // =========================================================================
+      const canvas = document.getElementById("previewCanvas");
+      const ctx = canvas.getContext("2d");
+
+      const sceneListContainer = document.getElementById("sceneListContainer");
+      const sceneCountMeta = document.getElementById("sceneCountMeta");
+      const panelSceneInspector = document.getElementById("panelSceneInspector");
+      const panelAssetsInspector = document.getElementById("panelAssetsInspector");
+      const tabSceneInspector = document.getElementById("tabSceneInspector");
+      const tabAssetsInspector = document.getElementById("tabAssetsInspector");
+
+      const btnPlayPause = document.getElementById("btnPlayPause");
+      const btnResetPlayhead = document.getElementById("btnResetPlayhead");
+      const timelineScrubber = document.getElementById("timelineScrubber");
+      const timelineSegments = document.getElementById("timelineSegments");
+      const currentTimeReadout = document.getElementById("currentTimeReadout");
+      const totalTimeReadout = document.getElementById("totalTimeReadout");
+
+      // =========================================================================
+      // 5. MATH, EASING & CANVAS DRAWING HELPERS
+      // =========================================================================
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function easeOutCubic(t) {
+        return 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+      }
+
+      function easeOutExpo(t) {
+        const x = clamp(t, 0, 1);
+        return x === 1 ? 1 : 1 - Math.pow(2, -10 * x);
+      }
+
+      function getTotalDuration() {
+        return projectData.scenes.reduce((acc, s) => acc + Math.max(0.5, s.duration_sec || 0), 0);
+      }
+
+      function getSceneAtTime(t) {
+        let elapsed = 0;
+        for (let i = 0; i < projectData.scenes.length; i++) {
+          const scene = projectData.scenes[i];
+          const dur = Math.max(0.5, scene.duration_sec || 0);
+          if (t < elapsed + dur || i === projectData.scenes.length - 1) {
+            return {
+              scene,
+              index: i,
+              localTime: clamp(t - elapsed, 0, dur),
+              startTime: elapsed,
+              duration: dur
+            };
+          }
+          elapsed += dur;
+        }
+        return null;
+      }
+
+      function getSceneStartTime(index) {
+        let t = 0;
+        for (let i = 0; i < index && i < projectData.scenes.length; i++) {
+          t += Math.max(0.5, projectData.scenes[i].duration_sec || 0);
+        }
+        return t;
+      }
+
+      function formatTime(sec) {
+        const s = Math.max(0, sec);
+        const mins = Math.floor(s / 60);
+        const rem = (s % 60).toFixed(1).padStart(4, "0");
+        return `${String(mins).padStart(2, "0")}:${rem}`;
+      }
+
+      function drawRoundedRectPath(c, x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        c.beginPath();
+        c.moveTo(x + radius, y);
+        c.arcTo(x + w, y, x + w, y + h, radius);
+        c.arcTo(x + w, y + h, x, y + h, radius);
+        c.arcTo(x, y + h, x, y, radius);
+        c.arcTo(x, y, x + w, y, radius);
+        c.closePath();
+      }
+
+      function wrapTextLines(c, text, maxWidth) {
+        if (!text) return [];
+        const words = String(text).trim().split(/\s+/);
+        const lines = [];
+        let current = "";
+        for (const word of words) {
+          const test = current ? current + " " + word : word;
+          if (c.measureText(test).width <= maxWidth) {
+            current = test;
+          } else {
+            if (current) lines.push(current);
+            current = word;
+          }
+        }
+        if (current) lines.push(current);
+        return lines;
+      }
+
+      function drawHeadingBlock(c, heading, subtext, yTop, alpha = 1) {
+        const pal = styleConfig.palette;
+        const W = canvas.width;
+        c.save();
+        c.globalAlpha = alpha;
+        c.textAlign = "center";
+        c.textBaseline = "top";
+
+        // Heading
+        c.font = `800 62px ${styleConfig.fonts.heading}`;
+        c.fillStyle = pal.text_primary;
+        const lines = wrapTextLines(c, heading, W - 140);
+        let y = yTop;
+        for (const line of lines) {
+          c.fillText(line, W / 2, y);
+          y += 74;
+        }
+
+        // Subtext
+        if (subtext) {
+          y += 10;
+          c.font = `500 34px ${styleConfig.fonts.body}`;
+          c.fillStyle = pal.text_muted;
+          const subLines = wrapTextLines(c, subtext, W - 160);
+          for (const sline of subLines) {
+            c.fillText(sline, W / 2, y);
+            y += 44;
+          }
+        }
+        c.restore();
+        return y;
+      }
+
+      function computePlacementTransform(p, localTime) {
+        const enter = easeOutCubic(localTime / 0.55);
+        let offsetX = 0;
+        let offsetY = 0;
+        let animScale = 1;
+        let alpha = enter;
+
+        switch (p.animation) {
+          case "zoom_in":
+            animScale = 0.6 + 0.4 * enter;
+            break;
+          case "slide_left":
+            offsetX = (1 - enter) * 180;
+            break;
+          case "slide_right":
+            offsetX = (enter - 1) * 180;
+            break;
+          case "float":
+            offsetY = Math.sin(localTime * 2.8) * 16;
+            break;
+          case "pulse":
+            animScale = (0.85 + 0.15 * enter) * (1 + Math.sin(localTime * 4) * 0.045);
+            break;
+          case "fade_in":
+          default:
+            break;
+        }
+
+        return { offsetX, offsetY, animScale, alpha };
+      }
+
+      function drawPlacementAsset(c, p, localTime, overrideCenter = null) {
+        const W = canvas.width;
+        const H = canvas.height;
+        const baseX = overrideCenter ? overrideCenter.x : p.x * W;
+        const baseY = overrideCenter ? overrideCenter.y : p.y * H;
+        const tf = computePlacementTransform(p, localTime);
+        const size = 240 * (p.scale || 1) * tf.animScale;
+
+        const cacheEntry = p.asset_id ? svgImageCache.get(p.asset_id) : null;
+        c.save();
+        c.globalAlpha = tf.alpha;
+        c.translate(baseX + tf.offsetX, baseY + tf.offsetY);
+
+        if (cacheEntry && cacheEntry.loaded) {
+          c.drawImage(cacheEntry.img, -size / 2, -size / 2, size, size);
+        } else if (p.asset_id) {
+          // Clean placeholder badge while loading or if asset missing
+          drawRoundedRectPath(c, -size / 2, -size / 2, size, size, 24);
+          c.fillStyle = styleConfig.palette.surface;
+          c.fill();
+          c.strokeStyle = styleConfig.palette.primary;
+          c.lineWidth = 4;
+          c.stroke();
+          c.fillStyle = styleConfig.palette.text_muted;
+          c.font = `600 24px ${styleConfig.fonts.mono}`;
+          c.textAlign = "center";
+          c.textBaseline = "middle";
+          c.fillText(p.asset_id, 0, 0);
+        }
+
+        c.restore();
+        return {
+          cx: baseX + tf.offsetX,
+          cy: baseY + tf.offsetY,
+          size,
+          alpha: tf.alpha
+        };
+      }
+
+      function drawCalloutPill(c, label, x, y, alpha = 1, dotColor = null) {
+        if (!label) return;
+        const pal = styleConfig.palette;
+        c.save();
+        c.globalAlpha = alpha;
+        c.font = `700 28px ${styleConfig.fonts.body}`;
+        const textWidth = c.measureText(label).width;
+        const pillW = textWidth + 56;
+        const pillH = 54;
+        const px = clamp(x - pillW / 2, 24, canvas.width - pillW - 24);
+        const py = y - pillH / 2;
+
+        drawRoundedRectPath(c, px, py, pillW, pillH, 27);
+        c.fillStyle = pal.surface;
+        c.fill();
+        c.lineWidth = 3;
+        c.strokeStyle = dotColor || pal.primary;
+        c.stroke();
+
+        // Indicator dot
+        c.beginPath();
+        c.arc(px + 22, py + pillH / 2, 7, 0, Math.PI * 2);
+        c.fillStyle = dotColor || pal.secondary;
+        c.fill();
+
+        c.fillStyle = pal.text_primary;
+        c.textAlign = "left";
+        c.textBaseline = "middle";
+        c.fillText(label, px + 38, py + pillH / 2 + 1);
+        c.restore();
+      }
+
+      function drawAnimatedConnector(c, x1, y1, x2, y2, localTime, color) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 40) return;
+
+        const ux = dx / dist;
+        const uy = dy / dist;
+        const startX = x1 + ux * 95;
+        const startY = y1 + uy * 95;
+        const endX = x2 - ux * 95;
+        const endY = y2 - uy * 95;
+
+        const progress = easeOutCubic(localTime / 0.7);
+        const curEndX = startX + (endX - startX) * progress;
+        const curEndY = startY + (endY - startY) * progress;
+
+        c.save();
+        c.strokeStyle = color;
+        c.lineWidth = styleConfig.stroke_width || 4;
+        c.setLineDash([14, 10]);
+        c.lineDashOffset = -localTime * 55;
+        c.lineCap = "round";
+        c.beginPath();
+        c.moveTo(startX, startY);
+        c.lineTo(curEndX, curEndY);
+        c.stroke();
+
+        // Arrowhead
+        if (progress > 0.35) {
+          const angle = Math.atan2(dy, dx);
+          const headLen = 18;
+          c.setLineDash([]);
+          c.fillStyle = color;
+          c.beginPath();
+          c.moveTo(curEndX, curEndY);
+          c.lineTo(curEndX - headLen * Math.cos(angle - Math.PI / 6), curEndY - headLen * Math.sin(angle - Math.PI / 6));
+          c.lineTo(curEndX - headLen * Math.cos(angle + Math.PI / 6), curEndY - headLen * Math.sin(angle + Math.PI / 6));
+          c.closePath();
+          c.fill();
+        }
+        c.restore();
+      }
+
+      // =========================================================================
+      // 6. SCENE TEMPLATE RENDERERS
+      // =========================================================================
+      function renderBackgroundDecor(c, localTime) {
+        const W = canvas.width;
+        const H = canvas.height;
+        const pal = styleConfig.palette;
+
+        c.fillStyle = pal.background;
+        c.fillRect(0, 0, W, H);
+
+        // Subtle ambient glow circles
+        c.save();
+        const grad1 = c.createRadialGradient(W * 0.2, H * 0.22, 10, W * 0.2, H * 0.22, 460);
+        grad1.addColorStop(0, pal.primary + "22");
+        grad1.addColorStop(1, "transparent");
+        c.fillStyle = grad1;
+        c.fillRect(0, 0, W, H);
+
+        const grad2 = c.createRadialGradient(W * 0.85, H * 0.72, 10, W * 0.85, H * 0.72, 440);
+        grad2.addColorStop(0, pal.secondary + "1c");
+        grad2.addColorStop(1, "transparent");
+        c.fillStyle = grad2;
+        c.fillRect(0, 0, W, H);
+
+        // Subtle grid dots
+        c.fillStyle = pal.text_muted + "18";
+        const step = 90;
+        for (let gx = 45; gx < W; gx += step) {
+          for (let gy = 45; gy < H; gy += step) {
+            c.beginPath();
+            c.arc(gx, gy, 2.2, 0, Math.PI * 2);
+            c.fill();
+          }
+        }
+        c.restore();
+      }
+
+      function renderTitleHook(c, scene, localTime) {
+        const W = canvas.width;
+        const H = canvas.height;
+        const pal = styleConfig.palette;
+        const enter = easeOutCubic(localTime / 0.45);
+
+        // Top Eyebrow Pill
+        c.save();
+        c.globalAlpha = enter;
+        drawRoundedRectPath(c, W / 2 - 140, 120, 280, 48, 24);
+        c.fillStyle = pal.primary + "28";
+        c.fill();
+        c.lineWidth = 2;
+        c.strokeStyle = pal.primary;
+        c.stroke();
+        c.fillStyle = pal.primary;
+        c.font = `700 22px ${styleConfig.fonts.body}`;
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        c.fillText("QUICK EXPLAINER", W / 2, 145);
+        c.restore();
+
+        drawHeadingBlock(c, scene.heading, scene.subtext, 210, enter);
+
+        // Decorative pulsing aura behind main hero asset
+        if (scene.placements.length > 0) {
+          const hero = scene.placements[0];
+          const hx = hero.x * W;
+          const hy = hero.y * H;
+          c.save();
+          const ringR = 230 + Math.sin(localTime * 3) * 14;
+          c.beginPath();
+          c.arc(hx, hy, ringR, 0, Math.PI * 2);
+          c.strokeStyle = pal.primary + "44";
+          c.lineWidth = 4;
+          c.setLineDash([18, 14]);
+          c.lineDashOffset = -localTime * 30;
+          c.stroke();
+          c.restore();
+        }
+
+        for (const p of scene.placements) {
+          const res = drawPlacementAsset(c, p, localTime);
+          if (p.label) {
+            drawCalloutPill(c, p.label, res.cx, res.cy + res.size / 2 + 44, res.alpha, pal.secondary);
+          }
+        }
+      }
+
+      function renderDiagramCallout(c, scene, localTime) {
+        const W = canvas.width;
+        const H = canvas.height;
+        const pal = styleConfig.palette;
+        const enter = easeOutCubic(localTime / 0.45);
+
+        drawHeadingBlock(c, scene.heading, scene.subtext, 140, enter);
+
+        const placements = scene.placements;
+        if (placements.length > 1) {
+          const primary = placements[0];
+          const px = primary.x * W;
+          const py = primary.y * H;
+          for (let i = 1; i < placements.length; i++) {
+            const target = placements[i];
+            drawAnimatedConnector(
+              c,
+              px, py,
+              target.x * W, target.y * H,
+              localTime,
+              i % 2 === 1 ? pal.secondary : pal.accent
+            );
+          }
+        }
+
+        placements.forEach((p, idx) => {
+          const res = drawPlacementAsset(c, p, localTime);
+          if (p.label) {
+            const dotColor = idx === 0 ? pal.primary : (idx % 2 === 1 ? pal.secondary : pal.accent);
+            drawCalloutPill(c, p.label, res.cx, res.cy + res.size / 2 + 38, res.alpha, dotColor);
+          }
+        });
+      }
+
+      function renderSplitComparison(c, scene, localTime) {
+        const W = canvas.width;
+        const H = canvas.height;
+        const pal = styleConfig.palette;
+        const enter = easeOutCubic(localTime / 0.5);
+
+        drawHeadingBlock(c, scene.heading, scene.subtext, 130, enter);
+
+        const cardW = 450;
+        const cardH = 880;
+        const cardY = 420;
+        const leftX = 64 - (1 - enter) * 140;
+        const rightX = W - 64 - cardW + (1 - enter) * 140;
+
+        // Left Card (Danger / Old)
+        c.save();
+        c.globalAlpha = enter;
+        drawRoundedRectPath(c, leftX, cardY, cardW, cardH, styleConfig.border_radius || 28);
+        c.fillStyle = pal.surface;
+        c.fill();
+        c.lineWidth = 4;
+        c.strokeStyle = pal.danger;
+        c.stroke();
+
+        // Top badge Left
+        drawRoundedRectPath(c, leftX + 30, cardY + 32, cardW - 60, 62, 16);
+        c.fillStyle = pal.danger + "26";
+        c.fill();
+        c.fillStyle = pal.danger;
+        c.font = `800 32px ${styleConfig.fonts.heading}`;
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        c.fillText(scene.left_title || "Before", leftX + cardW / 2, cardY + 64);
+
+        // Description Left
+        c.fillStyle = pal.text_muted;
+        c.font = `500 30px ${styleConfig.fonts.body}`;
+        c.textBaseline = "top";
+        const lLines = wrapTextLines(c, scene.left_text || "", cardW - 64);
+        lLines.forEach((ln, i) => c.fillText(ln, leftX + cardW / 2, cardY + 650 + i * 40));
+        c.restore();
+
+        // Right Card (Accent / New)
+        c.save();
+        c.globalAlpha = enter;
+        drawRoundedRectPath(c, rightX, cardY, cardW, cardH, styleConfig.border_radius || 28);
+        c.fillStyle = pal.surface;
+        c.fill();
+        c.lineWidth = 4;
+        c.strokeStyle = pal.accent;
+        c.stroke();
+
+        // Top badge Right
+        drawRoundedRectPath(c, rightX + 30, cardY + 32, cardW - 60, 62, 16);
+        c.fillStyle = pal.accent + "26";
+        c.fill();
+        c.fillStyle = pal.accent;
+        c.font = `800 32px ${styleConfig.fonts.heading}`;
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        c.fillText(scene.right_title || "After", rightX + cardW / 2, cardY + 64);
+
+        // Description Right
+        c.fillStyle = pal.text_primary;
+        c.font = `500 30px ${styleConfig.fonts.body}`;
+        c.textBaseline = "top";
+        const rLines = wrapTextLines(c, scene.right_text || "", cardW - 64);
+        rLines.forEach((ln, i) => c.fillText(ln, rightX + cardW / 2, cardY + 650 + i * 40));
+        c.restore();
+
+        // VS Center Badge
+        c.save();
+        c.globalAlpha = enter;
+        c.beginPath();
+        c.arc(W / 2, cardY + cardH / 2, 46, 0, Math.PI * 2);
+        c.fillStyle = pal.secondary;
+        c.fill();
+        c.lineWidth = 6;
+        c.strokeStyle = pal.background;
+        c.stroke();
+        c.fillStyle = pal.background;
+        c.font = `900 32px ${styleConfig.fonts.heading}`;
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        c.fillText("VS", W / 2, cardY + cardH / 2 + 2);
+        c.restore();
+
+        // Render Placements inside cards (or at custom coords)
+        scene.placements.forEach((p, idx) => {
+          const override = idx === 0
+            ? { x: leftX + cardW / 2, y: cardY + 370 }
+            : idx === 1
+              ? { x: rightX + cardW / 2, y: cardY + 370 }
+              : null;
+          const res = drawPlacementAsset(c, p, localTime, override);
+          if (p.label) {
+            drawCalloutPill(c, p.label, res.cx, res.cy + res.size / 2 + 30, res.alpha, idx === 0 ? pal.danger : pal.accent);
+          }
+        });
+      }
+
+      function renderStepTimeline(c, scene, localTime, duration) {
+        const W = canvas.width;
+        const pal = styleConfig.palette;
+        const enter = easeOutCubic(localTime / 0.45);
+
+        drawHeadingBlock(c, scene.heading, scene.subtext, 130, enter);
+
+        const steps = scene.steps && scene.steps.length > 0 ? scene.steps : [
+          { title: "Step 1", detail: "Define the concept" },
+          { title: "Step 2", detail: "Build vector scenes" },
+          { title: "Step 3", detail: "Export locally" }
+        ];
+
+        const startY = 410;
+        const stepGap = Math.min(280, 960 / Math.max(1, steps.length));
+        const lineX = 160;
+        const totalLineH = (steps.length - 1) * stepGap;
+        const lineProgress = clamp(localTime / Math.max(0.8, duration * 0.72), 0, 1);
+
+        // Background track line
+        if (steps.length > 1) {
+          c.save();
+          c.strokeStyle = pal.surface;
+          c.lineWidth = 8;
+          c.beginPath();
+          c.moveTo(lineX, startY + 40);
+          c.lineTo(lineX, startY + 40 + totalLineH);
+          c.stroke();
+
+          // Animated dashed downward progress line
+          c.strokeStyle = pal.secondary;
+          c.lineWidth = 8;
+          c.setLineDash([18, 12]);
+          c.lineDashOffset = -localTime * 45;
+          c.beginPath();
+          c.moveTo(lineX, startY + 40);
+          c.lineTo(lineX, startY + 40 + totalLineH * lineProgress);
+          c.stroke();
+          c.restore();
+        }
+
+        steps.forEach((st, idx) => {
+          const threshold = steps.length > 1 ? idx / (steps.length - 1) * 0.75 : 0;
+          const stepLocal = clamp((localTime - threshold * duration * 0.65) / 0.45, 0, 1);
+          const stepEase = easeOutCubic(stepLocal);
+          const cy = startY + idx * stepGap;
+
+          c.save();
+          c.globalAlpha = 0.15 + 0.85 * stepEase;
+
+          // Step Card
+          const cardX = 240 + (1 - stepEase) * 90;
+          const cardW = W - cardX - 70;
+          const cardH = Math.min(210, stepGap - 34);
+          drawRoundedRectPath(c, cardX, cy - 22, cardW, cardH, styleConfig.border_radius || 24);
+          c.fillStyle = pal.surface;
+          c.fill();
+          c.lineWidth = 3;
+          c.strokeStyle = stepEase > 0.5 ? pal.primary : pal.surface;
+          c.stroke();
+
+          // Circle Number Node
+          c.beginPath();
+          c.arc(lineX, cy + 40, 38, 0, Math.PI * 2);
+          c.fillStyle = stepEase > 0.4 ? pal.primary : pal.surface;
+          c.fill();
+          c.lineWidth = 5;
+          c.strokeStyle = pal.background;
+          c.stroke();
+
+          c.fillStyle = pal.text_primary;
+          c.font = `800 34px ${styleConfig.fonts.heading}`;
+          c.textAlign = "center";
+          c.textBaseline = "middle";
+          c.fillText(String(idx + 1), lineX, cy + 42);
+
+          // Step Text
+          c.textAlign = "left";
+          c.textBaseline = "top";
+          c.fillStyle = pal.text_primary;
+          c.font = `700 36px ${styleConfig.fonts.heading}`;
+          c.fillText(st.title || `Step ${idx + 1}`, cardX + 34, cy + 8);
+
+          if (st.detail) {
+            c.fillStyle = pal.text_muted;
+            c.font = `500 28px ${styleConfig.fonts.body}`;
+            const dLines = wrapTextLines(c, st.detail, cardW - 68);
+            dLines.slice(0, 2).forEach((dl, di) => {
+              c.fillText(dl, cardX + 34, cy + 62 + di * 36);
+            });
+          }
+
+          c.restore();
+        });
+
+        // Optional decorative assets
+        for (const p of scene.placements) {
+          drawPlacementAsset(c, p, localTime);
+        }
+      }
+
+      function renderMetricCounter(c, scene, localTime, duration) {
+        const W = canvas.width;
+        const pal = styleConfig.palette;
+        const enter = easeOutCubic(localTime / 0.45);
+
+        drawHeadingBlock(c, scene.heading, scene.subtext, 140, enter);
+
+        // Hero assets (typically placed in upper/middle area)
+        for (const p of scene.placements) {
+          const res = drawPlacementAsset(c, p, localTime);
+          if (p.label) {
+            drawCalloutPill(c, p.label, res.cx, res.cy + res.size / 2 + 34, res.alpha, pal.accent);
+          }
+        }
+
+        // Metric Card
+        const cardW = W - 140;
+        const cardH = 440;
+        const cardX = 70;
+        const cardY = 980;
+        const countProgress = easeOutExpo(clamp(localTime / Math.max(0.8, duration * 0.65), 0, 1));
+        const targetVal = Number(scene.metric_value) || 0;
+        const displayVal = Number.isInteger(targetVal)
+          ? Math.round(targetVal * countProgress)
+          : (targetVal * countProgress).toFixed(1);
+
+        c.save();
+        c.globalAlpha = enter;
+        drawRoundedRectPath(c, cardX, cardY, cardW, cardH, styleConfig.border_radius || 28);
+        c.fillStyle = pal.surface;
+        c.fill();
+        c.lineWidth = 4;
+        c.strokeStyle = pal.primary;
+        c.stroke();
+
+        // Big Animated Number
+        c.fillStyle = pal.secondary;
+        c.font = `900 156px ${styleConfig.fonts.heading}`;
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        const numText = `${scene.metric_prefix || ""}${displayVal}${scene.metric_suffix || ""}`;
+        c.fillText(numText, W / 2, cardY + 145);
+
+        // Metric Label
+        c.fillStyle = pal.text_primary;
+        c.font = `700 38px ${styleConfig.fonts.body}`;
+        c.fillText(scene.metric_label || "Metric Impact", W / 2, cardY + 265);
+
+        // Horizontal Progress Bar Track
+        const barW = cardW - 120;
+        const barH = 34;
+        const barX = cardX + 60;
+        const barY = cardY + 340;
+        drawRoundedRectPath(c, barX, barY, barW, barH, 17);
+        c.fillStyle = pal.background;
+        c.fill();
+
+        // Fill ratio: if suffix is %, use targetVal / 100, else fill up to 92%
+        const fillRatio = scene.metric_suffix === "%" ? clamp(targetVal / 100, 0.05, 1) : 0.92;
+        const fillW = Math.max(barH, barW * fillRatio * countProgress);
+        drawRoundedRectPath(c, barX, barY, fillW, barH, 17);
+        const barGrad = c.createLinearGradient(barX, 0, barX + barW, 0);
+        barGrad.addColorStop(0, pal.primary);
+        barGrad.addColorStop(1, pal.accent);
+        c.fillStyle = barGrad;
+        c.fill();
+
+        c.restore();
+      }
+
+      // =========================================================================
+      // 7. SYNCHRONIZED WORD-HIGHLIGHT CAPTIONS
+      // =========================================================================
+      function renderCaptions(c, narration, localTime, duration) {
+        if (!narration || !narration.trim()) return;
+        const W = canvas.width;
+        const H = canvas.height;
+        const pal = styleConfig.palette;
+        const cap = styleConfig.caption_pill || DEFAULT_STYLE.caption_pill;
+        const fontSize = cap.font_size || 44;
+
+        const words = narration.trim().split(/\s+/);
+        if (words.length === 0) return;
+
+        // Weight timing slightly by word length for natural speech sync
+        const weights = words.map(w => Math.max(2, w.replace(/[^a-zA-Z0-9]/g, "").length + 1));
+        const totalWeight = weights.reduce((a, b) => a + b, 0);
+        const activeDuration = Math.max(0.4, duration * 0.94);
+        const targetWeight = clamp(localTime / activeDuration, 0, 0.9999) * totalWeight;
+
+        let accum = 0;
+        let activeWordIdx = words.length - 1;
+        for (let i = 0; i < words.length; i++) {
+          accum += weights[i];
+          if (targetWeight < accum) {
+            activeWordIdx = i;
+            break;
+          }
+        }
+
+        c.save();
+        c.font = `800 ${fontSize}px ${styleConfig.fonts.body}`;
+        const maxPillTextWidth = W - 160;
+        const spaceWidth = c.measureText(" ").width * 1.15;
+
+        // Build wrapped lines preserving word indices
+        const lines = [];
+        let currentLine = [];
+        let currentLineW = 0;
+
+        words.forEach((word, idx) => {
+          const wWidth = c.measureText(word).width;
+          const addedW = currentLine.length === 0 ? wWidth : spaceWidth + wWidth;
+          if (currentLine.length > 0 && currentLineW + addedW > maxPillTextWidth) {
+            lines.push({ items: currentLine, width: currentLineW });
+            currentLine = [{ word, idx, width: wWidth }];
+            currentLineW = wWidth;
+          } else {
+            currentLine.push({ word, idx, width: wWidth });
+            currentLineW += addedW;
+          }
+        });
+        if (currentLine.length > 0) {
+          lines.push({ items: currentLine, width: currentLineW });
+        }
+
+        // Show at most 2 lines centered around the active word if long
+        let visibleLines = lines;
+        if (lines.length > 2) {
+          let activeLineIdx = lines.findIndex(ln => ln.items.some(it => it.idx === activeWordIdx));
+          if (activeLineIdx < 0) activeLineIdx = 0;
+          const startLine = Math.min(Math.max(0, activeLineIdx), lines.length - 2);
+          visibleLines = lines.slice(startLine, startLine + 2);
+        }
+
+        const lineHeight = fontSize * 1.32;
+        const padX = cap.padding_x || 34;
+        const padY = cap.padding_y || 20;
+        const maxLineW = Math.max(...visibleLines.map(l => l.width), 120);
+        const pillW = maxLineW + padX * 2;
+        const pillH = visibleLines.length * lineHeight + padY * 2;
+        const pillX = (W - pillW) / 2;
+        const pillY = H - 140 - pillH;
+
+        // Pill Container
+        drawRoundedRectPath(c, pillX, pillY, pillW, pillH, cap.border_radius || 26);
+        c.fillStyle = cap.background || "rgba(15, 23, 42, 0.92)";
+        c.fill();
+        c.lineWidth = 3;
+        c.strokeStyle = cap.border_color || "rgba(148, 163, 184, 0.25)";
+        c.stroke();
+
+        // Render Words
+        c.textAlign = "left";
+        c.textBaseline = "middle";
+        visibleLines.forEach((ln, li) => {
+          let cursorX = (W - ln.width) / 2;
+          const centerY = pillY + padY + li * lineHeight + lineHeight / 2;
+
+          ln.items.forEach((item, ii) => {
+            const isActive = item.idx === activeWordIdx;
+            if (isActive) {
+              // Subtle highlight glow behind active word
+              drawRoundedRectPath(c, cursorX - 8, centerY - fontSize * 0.62, item.width + 16, fontSize * 1.24, 12);
+              c.fillStyle = pal.secondary + "2a";
+              c.fill();
+            }
+
+            c.fillStyle = isActive ? pal.secondary : pal.text_primary;
+            c.fillText(item.word, cursorX, centerY);
+            cursorX += item.width + (ii < ln.items.length - 1 ? spaceWidth : 0);
+          });
+        });
+
+        c.restore();
+      }
+
+      // =========================================================================
+      // 8. MAIN FRAME RENDERER
+      // =========================================================================
+      function renderFrameAtTime(t) {
+        const W = Number(styleConfig.width) || 1080;
+        const H = Number(styleConfig.height) || 1920;
+        if (canvas.width !== W || canvas.height !== H) {
+          canvas.width = W;
+          canvas.height = H;
+        }
+
+        if (projectData.scenes.length === 0) {
+          renderBackgroundDecor(ctx, 0);
+          ctx.save();
+          ctx.fillStyle = styleConfig.palette.text_muted;
+          ctx.font = `600 42px ${styleConfig.fonts.heading}`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("No scenes yet. Click '+ Add Scene' or 'AI Generator'.", W / 2, H / 2);
+          ctx.restore();
+          return;
+        }
+
+        const info = getSceneAtTime(t);
+        if (!info) return;
+        const { scene, localTime, duration } = info;
+
+        renderBackgroundDecor(ctx, localTime);
+
+        switch (scene.template) {
+          case "diagram_callout":
+            renderDiagramCallout(ctx, scene, localTime);
+            break;
+          case "split_comparison":
+            renderSplitComparison(ctx, scene, localTime);
+            break;
+          case "step_timeline":
+            renderStepTimeline(ctx, scene, localTime, duration);
+            break;
+          case "metric_counter":
+            renderMetricCounter(ctx, scene, localTime, duration);
+            break;
+          case "title_hook":
+          default:
+            renderTitleHook(ctx, scene, localTime);
+            break;
+        }
+
+        renderCaptions(ctx, scene.narration, localTime, duration);
+      }
+
+      // =========================================================================
+      // 9. PLAYBACK ENGINE
+      // =========================================================================
+      function updatePlayheadUI() {
+        const total = getTotalDuration();
+        timelineScrubber.max = Math.max(0.1, total).toFixed(3);
+        timelineScrubber.value = clamp(currentTime, 0, total);
+        currentTimeReadout.textContent = formatTime(currentTime);
+        totalTimeReadout.textContent = formatTime(total);
+        btnPlayPause.textContent = isPlaying ? "⏸" : "▶";
+      }
+
+      function tickPlayback(now) {
+        if (!isPlaying) return;
+        if (lastFrameTimestamp === null) lastFrameTimestamp = now;
+        const dt = (now - lastFrameTimestamp) / 1000;
+        lastFrameTimestamp = now;
+
+        const total = getTotalDuration();
+        if (audioElement && !audioElement.paused && !audioElement.ended) {
+          currentTime = audioElement.currentTime;
+        } else {
+          currentTime += dt;
+        }
+
+        if (currentTime >= total) {
+          currentTime = 0;
+          pausePlayback();
+          renderFrameAtTime(0);
+          updatePlayheadUI();
+          return;
+        }
+
+        renderFrameAtTime(currentTime);
+        updatePlayheadUI();
+
+        // Highlight active scene in sidebar
+        const info = getSceneAtTime(currentTime);
+        if (info && info.index !== selectedSceneIndex) {
+          selectedSceneIndex = info.index;
+          highlightSelectedSceneCard();
+        }
+
+        rafId = requestAnimationFrame(tickPlayback);
+      }
+
+      function startPlayback() {
+        if (projectData.scenes.length === 0) return;
+        isPlaying = true;
+        lastFrameTimestamp = null;
+        if (audioElement) {
+          if (currentTime < (audioElement.duration || Infinity)) {
+            audioElement.currentTime = currentTime;
+            audioElement.play().catch(() => {});
+          }
+        }
+        updatePlayheadUI();
+        rafId = requestAnimationFrame(tickPlayback);
+      }
+
+      function pausePlayback() {
+        isPlaying = false;
+        lastFrameTimestamp = null;
+        if (rafId) cancelAnimationFrame(rafId);
+        if (audioElement && !audioElement.paused) {
+          audioElement.pause();
+        }
+        updatePlayheadUI();
+      }
+
+      function seekTo(timeSec) {
+        const total = getTotalDuration();
+        currentTime = clamp(timeSec, 0, total);
+        if (audioElement) {
+          audioElement.currentTime = Math.min(currentTime, audioElement.duration || currentTime);
+        }
+        renderFrameAtTime(currentTime);
+        updatePlayheadUI();
+      }
+
+      // =========================================================================
+      // 10. UI BUILDERS (LEFT SCENES, TIMELINE SEGMENTS, RIGHT INSPECTOR)
+      // =========================================================================
+      function renderTimelineSegments() {
+        const total = getTotalDuration() || 1;
+        timelineSegments.innerHTML = "";
+        const colors = ["bg-indigo-500/70", "bg-amber-500/70", "bg-emerald-500/70", "bg-sky-500/70", "bg-rose-500/70"];
+        projectData.scenes.forEach((sc, idx) => {
+          const seg = document.createElement("div");
+          const pct = (Math.max(0.5, sc.duration_sec) / total) * 100;
+          seg.style.width = `${pct}%`;
+          seg.className = `${colors[idx % colors.length]} h-full cursor-pointer hover:opacity-100 opacity-80 transition`;
+          seg.title = `${idx + 1}. ${sc.heading} (${sc.duration_sec}s)`;
+          seg.onclick = () => {
+            selectedSceneIndex = idx;
+            seekTo(getSceneStartTime(idx));
+            renderSceneList();
+            renderSceneInspector();
+          };
+          timelineSegments.appendChild(seg);
+        });
+      }
+
+      function highlightSelectedSceneCard() {
+        const cards = sceneListContainer.querySelectorAll("[data-scene-idx]");
+        cards.forEach(card => {
+          const idx = Number(card.dataset.sceneIdx);
+          if (idx === selectedSceneIndex) {
+            card.className = "rounded-xl p-2.5 border transition cursor-pointer bg-indigo-950/50 border-indigo-500 shadow-sm";
+          } else {
+            card.className = "rounded-xl p-2.5 border transition cursor-pointer bg-slate-900 border-slate-800 hover:border-slate-700";
+          }
+        });
+      }
+
+      function renderSceneList() {
+        const total = getTotalDuration();
+        sceneCountMeta.textContent = `${projectData.scenes.length} scene${projectData.scenes.length === 1 ? "" : "s"} • ${total.toFixed(1)}s`;
+        sceneListContainer.innerHTML = "";
+
+        if (selectedSceneIndex >= projectData.scenes.length) {
+          selectedSceneIndex = Math.max(0, projectData.scenes.length - 1);
+        }
+
+        projectData.scenes.forEach((sc, idx) => {
+          const card = document.createElement("div");
+          card.dataset.sceneIdx = idx;
+          const isActive = idx === selectedSceneIndex;
+          card.className = isActive
+            ? "rounded-xl p-2.5 border transition cursor-pointer bg-indigo-950/50 border-indigo-500 shadow-sm"
+            : "rounded-xl p-2.5 border transition cursor-pointer bg-slate-900 border-slate-800 hover:border-slate-700";
+
+          card.innerHTML = `
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 mb-1">
+                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">#${idx + 1}</span>
+                  <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 truncate">${sc.template}</span>
+                  <span class="text-[10px] font-mono text-slate-400 ml-auto">${Number(sc.duration_sec).toFixed(1)}s</span>
+                </div>
+                <div class="text-xs font-semibold text-white truncate">${escapeHtml(sc.heading || "Untitled")}</div>
+                <div class="text-[11px] text-slate-400 truncate mt-0.5">${escapeHtml(sc.narration || "No narration")}</div>
+              </div>
+            </div>
+            <div class="flex items-center justify-end gap-1 mt-2 pt-2 border-t border-slate-800/80">
+              <button data-action="up" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300 disabled:opacity-30" ${idx === 0 ? "disabled" : ""} title="Move Up">↑</button>
+              <button data-action="down" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300 disabled:opacity-30" ${idx === projectData.scenes.length - 1 ? "disabled" : ""} title="Move Down">↓</button>
+              <button data-action="dup" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-sky-300" title="Duplicate">⧉</button>
+              <button data-action="del" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-900/70 text-[10px] text-rose-300" title="Delete">✕</button>
+            </div>
+          `;
+
+          card.addEventListener("click", (e) => {
+            const actionBtn = e.target.closest("[data-action]");
+            if (actionBtn) {
+              e.stopPropagation();
+              handleSceneListAction(idx, actionBtn.dataset.action);
+              return;
+            }
+            selectedSceneIndex = idx;
+            if (!isPlaying) {
+              seekTo(getSceneStartTime(idx) + 0.65); // Preview mid-entry state cleanly
+            } else {
+              seekTo(getSceneStartTime(idx));
+            }
+            highlightSelectedSceneCard();
+            renderSceneInspector();
+          });
+
+          sceneListContainer.appendChild(card);
+        });
+
+        renderTimelineSegments();
+        updatePlayheadUI();
+      }
+
+      function handleSceneListAction(idx, action) {
+        const scenes = projectData.scenes;
+        if (action === "up" && idx > 0) {
+          [scenes[idx - 1], scenes[idx]] = [scenes[idx], scenes[idx - 1]];
+          selectedSceneIndex = idx - 1;
+        } else if (action === "down" && idx < scenes.length - 1) {
+          [scenes[idx + 1], scenes[idx]] = [scenes[idx], scenes[idx + 1]];
+          selectedSceneIndex = idx + 1;
+        } else if (action === "dup") {
+          const clone = structuredClone(scenes[idx]);
+          clone.id = `sc_${Date.now()}`;
+          clone.heading = `${clone.heading} (Copy)`;
+          scenes.splice(idx + 1, 0, clone);
+          selectedSceneIndex = idx + 1;
+        } else if (action === "del") {
+          scenes.splice(idx, 1);
+          selectedSceneIndex = Math.max(0, Math.min(selectedSceneIndex, scenes.length - 1));
+        }
+
+        saveProjectToStorage();
+        renderSceneList();
+        renderSceneInspector();
+        seekTo(getSceneStartTime(selectedSceneIndex) + 0.65);
+      }
+
+      function renderSceneInspector() {
+        const scene = projectData.scenes[selectedSceneIndex];
+        if (!scene) {
+          panelSceneInspector.innerHTML = `<div class="text-xs text-slate-500 text-center py-8">No scene selected. Add a scene to edit its properties.</div>`;
+          return;
+        }
+
+        const assetKeys = Object.keys(projectData.assets);
+
+        // Build Template-Specific Fields HTML
+        let templateFieldsHtml = "";
+        if (scene.template === "split_comparison") {
+          templateFieldsHtml = `
+            <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5 space-y-2">
+              <div class="text-[11px] font-bold uppercase text-amber-400">Split Comparison Cards</div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-[10px] text-slate-400 mb-0.5">Left Title</label>
+                  <input id="inspLeftTitle" type="text" value="${escapeAttr(scene.left_title)}" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white" />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-400 mb-0.5">Right Title</label>
+                  <input id="inspRightTitle" type="text" value="${escapeAttr(scene.right_title)}" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white" />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-400 mb-0.5">Left Text</label>
+                  <input id="inspLeftText" type="text" value="${escapeAttr(scene.left_text)}" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white" />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-400 mb-0.5">Right Text</label>
+                  <input id="inspRightText" type="text" value="${escapeAttr(scene.right_text)}" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white" />
+                </div>
+              </div>
+            </div>
+          `;
+        } else if (scene.template === "metric_counter") {
+          templateFieldsHtml = `
+            <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5 space-y-2">
+              <div class="text-[11px] font-bold uppercase text-amber-400">Metric Counter Settings</div>
+              <div class="grid grid-cols-3 gap-2">
+                <div>
+                  <label class="block text-[10px] text-slate-400 mb-0.5">Prefix</label>
+                  <input id="inspMetricPrefix" type="text" value="${escapeAttr(scene.metric_prefix)}" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white" />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-400 mb-0.5">Target Value</label>
+                  <input id="inspMetricValue" type="number" step="any" value="${scene.metric_value}" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white" />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-400 mb-0.5">Suffix</label>
+                  <input id="inspMetricSuffix" type="text" value="${escapeAttr(scene.metric_suffix)}" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white" />
+                </div>
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-0.5">Metric Label</label>
+                <input id="inspMetricLabel" type="text" value="${escapeAttr(scene.metric_label)}" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white" />
+              </div>
+            </div>
+          `;
+        } else if (scene.template === "step_timeline") {
+          const stepsHtml = (scene.steps || []).map((st, si) => `
+            <div class="flex gap-1.5 items-start bg-slate-900 p-1.5 rounded-lg border border-slate-800">
+              <div class="flex-1 space-y-1">
+                <input data-step-idx="${si}" data-step-field="title" type="text" value="${escapeAttr(st.title)}" placeholder="Step title" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-[11px] text-white" />
+                <input data-step-idx="${si}" data-step-field="detail" type="text" value="${escapeAttr(st.detail)}" placeholder="Step detail" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-300" />
+              </div>
+              <button data-remove-step="${si}" class="text-[10px] text-rose-400 hover:text-rose-300 px-1 py-1">✕</button>
+            </div>
+          `).join("");
+          templateFieldsHtml = `
+            <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-[11px] font-bold uppercase text-amber-400">Timeline Steps</span>
+                <button id="btnAddTimelineStep" class="text-[10px] px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white">+ Step</button>
+              </div>
+              <div class="space-y-1.5">${stepsHtml}</div>
+            </div>
+          `;
+        }
+
+        // Build Placements HTML
+        const placementsHtml = scene.placements.map((p, pi) => `
+          <div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-bold text-indigo-300">Asset #${pi + 1}</span>
+              <button data-remove-placement="${pi}" class="text-[10px] text-rose-400 hover:text-rose-300">Remove</button>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-0.5">Asset ID</label>
+                <select data-pl-idx="${pi}" data-pl-field="asset_id" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white">
+                  <option value="">-- None --</option>
+                  ${assetKeys.map(k => `<option value="${escapeAttr(k)}" ${p.asset_id === k ? "selected" : ""}>${escapeHtml(k)}</option>`).join("")}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-0.5">Animation</label>
+                <select data-pl-idx="${pi}" data-pl-field="animation" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white">
+                  ${ANIMATIONS.map(a => `<option value="${a.value}" ${p.animation === a.value ? "selected" : ""}>${a.label}</option>`).join("")}
+                </select>
+              </div>
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-0.5">X (${p.x.toFixed(2)})</label>
+                <input data-pl-idx="${pi}" data-pl-field="x" type="range" min="0" max="1" step="0.01" value="${p.x}" class="w-full accent-indigo-500" />
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-0.5">Y (${p.y.toFixed(2)})</label>
+                <input data-pl-idx="${pi}" data-pl-field="y" type="range" min="0" max="1" step="0.01" value="${p.y}" class="w-full accent-indigo-500" />
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-0.5">Scale (${p.scale.toFixed(2)})</label>
+                <input data-pl-idx="${pi}" data-pl-field="scale" type="range" min="0.2" max="2.5" step="0.05" value="${p.scale}" class="w-full accent-indigo-500" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-0.5">Callout Label (optional)</label>
+              <input data-pl-idx="${pi}" data-pl-field="label" type="text" value="${escapeAttr(p.label)}" placeholder="e.g., Core Engine" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white" />
+            </div>
+          </div>
+        `).join("");
+
+        panelSceneInspector.innerHTML = `
+          <div class="space-y-3">
+            <div class="grid grid-cols-3 gap-2">
+              <div class="col-span-2">
+                <label class="block text-[11px] text-slate-400 mb-1">Template</label>
+                <select id="inspTemplate" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+                  ${TEMPLATES.map(t => `<option value="${t.value}" ${scene.template === t.value ? "selected" : ""}>${t.label}</option>`).join("")}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] text-slate-400 mb-1">Duration (s)</label>
+                <input id="inspDuration" type="number" min="0.5" max="60" step="0.5" value="${scene.duration_sec}" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Heading</label>
+              <input id="inspHeading" type="text" value="${escapeAttr(scene.heading)}" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+            </div>
+
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Subtext (optional)</label>
+              <input id="inspSubtext" type="text" value="${escapeAttr(scene.subtext)}" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+            </div>
+
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Narration / Captions</label>
+              <textarea id="inspNarration" rows="3" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">${escapeHtml(scene.narration)}</textarea>
+            </div>
+
+            ${templateFieldsHtml}
+
+            <div class="pt-2 border-t border-slate-800 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Asset Placements</span>
+                <button id="btnAddPlacement" class="px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-[11px] font-semibold text-white">+ Add Asset</button>
+              </div>
+              <div class="space-y-2">${placementsHtml || `<p class="text-[11px] text-slate-500">No assets placed in this scene.</p>`}</div>
+            </div>
+          </div>
+        `;
+
+        // Wire Inspector Events
+        const refreshCurrentView = (rebuildSidebar = false) => {
+          saveProjectToStorage();
+          if (rebuildSidebar) renderSceneList();
+          renderFrameAtTime(currentTime);
+        };
+
+        document.getElementById("inspTemplate").onchange = (e) => {
+          scene.template = e.target.value;
+          refreshCurrentView(true);
+          renderSceneInspector();
+        };
+        document.getElementById("inspDuration").onchange = (e) => {
+          scene.duration_sec = Math.max(0.5, Number(e.target.value) || 4);
+          refreshCurrentView(true);
+        };
+        document.getElementById("inspHeading").oninput = (e) => {
+          scene.heading = e.target.value;
+          refreshCurrentView(true);
+        };
+        document.getElementById("inspSubtext").oninput = (e) => {
+          scene.subtext = e.target.value;
+          refreshCurrentView(false);
+        };
+        document.getElementById("inspNarration").oninput = (e) => {
+          scene.narration = e.target.value;
+          refreshCurrentView(true);
+        };
+
+        // Template-specific listeners
+        if (scene.template === "split_comparison") {
+          document.getElementById("inspLeftTitle").oninput = e => { scene.left_title = e.target.value; refreshCurrentView(false); };
+          document.getElementById("inspRightTitle").oninput = e => { scene.right_title = e.target.value; refreshCurrentView(false); };
+          document.getElementById("inspLeftText").oninput = e => { scene.left_text = e.target.value; refreshCurrentView(false); };
+          document.getElementById("inspRightText").oninput = e => { scene.right_text = e.target.value; refreshCurrentView(false); };
+        } else if (scene.template === "metric_counter") {
+          document.getElementById("inspMetricPrefix").oninput = e => { scene.metric_prefix = e.target.value; refreshCurrentView(false); };
+          document.getElementById("inspMetricValue").oninput = e => { scene.metric_value = Number(e.target.value) || 0; refreshCurrentView(false); };
+          document.getElementById("inspMetricSuffix").oninput = e => { scene.metric_suffix = e.target.value; refreshCurrentView(false); };
+          document.getElementById("inspMetricLabel").oninput = e => { scene.metric_label = e.target.value; refreshCurrentView(false); };
+        } else if (scene.template === "step_timeline") {
+          document.getElementById("btnAddTimelineStep").onclick = () => {
+            scene.steps.push({ title: `Step ${scene.steps.length + 1}`, detail: "Describe this step" });
+            refreshCurrentView(false);
+            renderSceneInspector();
+          };
+          panelSceneInspector.querySelectorAll("[data-step-idx]").forEach(inp => {
+            inp.oninput = (e) => {
+              const si = Number(e.target.dataset.stepIdx);
+              const fld = e.target.dataset.stepField;
+              scene.steps[si][fld] = e.target.value;
+              refreshCurrentView(false);
+            };
+          });
+          panelSceneInspector.querySelectorAll("[data-remove-step]").forEach(btn => {
+            btn.onclick = (e) => {
+              scene.steps.splice(Number(e.target.dataset.removeStep), 1);
+              refreshCurrentView(false);
+              renderSceneInspector();
+            };
+          });
+        }
+
+        // Placements listeners
+        document.getElementById("btnAddPlacement").onclick = () => {
+          scene.placements.push({
+            asset_id: assetKeys[0] || "",
+            x: 0.5,
+            y: 0.55,
+            scale: 1.0,
+            animation: "zoom_in",
+            label: ""
+          });
+          refreshCurrentView(false);
+          renderSceneInspector();
+        };
+
+        panelSceneInspector.querySelectorAll("[data-remove-placement]").forEach(btn => {
+          btn.onclick = (e) => {
+            scene.placements.splice(Number(e.target.dataset.removePlacement), 1);
+            refreshCurrentView(false);
+            renderSceneInspector();
+          };
+        });
+
+        panelSceneInspector.querySelectorAll("[data-pl-idx]").forEach(el => {
+          const handler = (e) => {
+            const pi = Number(e.target.dataset.plIdx);
+            const fld = e.target.dataset.plField;
+            if (fld === "x" || fld === "y" || fld === "scale") {
+              scene.placements[pi][fld] = Number(e.target.value);
+              // Update label text next to slider
+              const labelEl = e.target.previousElementSibling;
+              if (labelEl) labelEl.textContent = `${fld.toUpperCase()} (${Number(e.target.value).toFixed(2)})`;
+            } else {
+              scene.placements[pi][fld] = e.target.value;
+            }
+            refreshCurrentView(false);
+          };
+          el.oninput = handler;
+          el.onchange = handler;
+        });
+      }
+
+      function renderAssetsInspector() {
+        const keys = Object.keys(projectData.assets);
+        if (!selectedAssetKey || !projectData.assets.hasOwnProperty(selectedAssetKey)) {
+          selectedAssetKey = keys[0] || null;
+        }
+
+        const thumbnailsHtml = keys.map(k => {
+          const active = k === selectedAssetKey;
+          const fullSvg = normalizeSvgMarkup(projectData.assets[k]);
+          return `
+            <button data-select-asset="${escapeAttr(k)}" class="p-2 rounded-xl border text-center transition flex flex-col items-center gap-1 ${active ? "bg-indigo-950/60 border-indigo-500" : "bg-slate-950 border-slate-800 hover:border-slate-700"}">
+              <div class="w-12 h-12 flex items-center justify-center overflow-hidden">${fullSvg.replace('width="400" height="400"', 'width="48" height="48"')}</div>
+              <span class="text-[10px] font-mono text-slate-300 truncate w-full">${escapeHtml(k)}</span>
+            </button>
+          `;
+        }).join("");
+
+        const editorHtml = selectedAssetKey ? `
+          <div class="pt-3 border-t border-slate-800 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-white font-mono">${escapeHtml(selectedAssetKey)}</span>
+              <button id="btnDeleteAsset" class="text-[11px] text-rose-400 hover:text-rose-300">Delete Asset</button>
+            </div>
+            <div id="assetLivePreviewBox" class="w-full h-36 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-center p-2">
+              ${normalizeSvgMarkup(projectData.assets[selectedAssetKey]).replace('width="400" height="400"', 'width="120" height="120"')}
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Raw SVG Primitives (viewBox="0 0 200 200")</label>
+              <textarea id="assetSvgTextarea" rows="7" spellcheck="false" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 font-mono text-[11px] text-emerald-300 focus:outline-none focus:border-indigo-500">${escapeHtml(projectData.assets[selectedAssetKey])}</textarea>
+            </div>
+          </div>
+        ` : `<p class="text-xs text-slate-500 text-center py-6">No assets defined. Click '+ New SVG Asset' to create one.</p>`;
+
+        panelAssetsInspector.innerHTML = `
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase tracking-wider text-slate-400">SVG Library (${keys.length})</span>
+            <button id="btnNewAsset" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-[11px] font-semibold text-white">+ New SVG Asset</button>
+          </div>
+          <div class="grid grid-cols-3 gap-2">${thumbnailsHtml}</div>
+          ${editorHtml}
+        `;
+
+        document.getElementById("btnNewAsset").onclick = () => {
+          const name = prompt("Enter a unique asset ID (e.g., star_badge):", `icon_${keys.length + 1}`);
+          if (!name) return;
+          const clean = name.trim().replace(/[^a-zA-Z0-9_-]/g, "_");
+          if (!clean) return;
+          if (!projectData.assets[clean]) {
+            projectData.assets[clean] = `<circle cx="100" cy="100" r="70" fill="#6366f1"/><circle cx="100" cy="100" r="32" fill="#f59e0b"/>`;
+          }
+          selectedAssetKey = clean;
+          saveProjectToStorage();
+          rebuildSvgCache(() => renderFrameAtTime(currentTime));
+          renderAssetsInspector();
+          renderSceneInspector();
+        };
+
+        panelAssetsInspector.querySelectorAll("[data-select-asset]").forEach(btn => {
+          btn.onclick = () => {
+            selectedAssetKey = btn.dataset.selectAsset;
+            renderAssetsInspector();
+          };
+        });
+
+        if (selectedAssetKey) {
+          document.getElementById("btnDeleteAsset").onclick = () => {
+            if (!confirm(`Delete asset "${selectedAssetKey}"?`)) return;
+            delete projectData.assets[selectedAssetKey];
+            selectedAssetKey = Object.keys(projectData.assets)[0] || null;
+            saveProjectToStorage();
+            rebuildSvgCache(() => renderFrameAtTime(currentTime));
+            renderAssetsInspector();
+            renderSceneInspector();
+            renderFrameAtTime(currentTime);
+          };
+
+          document.getElementById("assetSvgTextarea").oninput = (e) => {
+            projectData.assets[selectedAssetKey] = e.target.value;
+            document.getElementById("assetLivePreviewBox").innerHTML =
+              normalizeSvgMarkup(e.target.value).replace('width="400" height="400"', 'width="120" height="120"');
+            saveProjectToStorage();
+            rebuildSvgCache(() => renderFrameAtTime(currentTime));
+          };
+        }
+      }
+
+      // =========================================================================
+      // 11. DUAL-JSON MODALS & DOWNLOADS
+      // =========================================================================
+      function openModal(id) { document.getElementById(id).classList.remove("hidden"); }
+      function closeModal(id) { document.getElementById(id).classList.add("hidden"); }
+
+      document.querySelectorAll("[data-close-modal]").forEach(btn => {
+        btn.onclick = () => closeModal(btn.dataset.closeModal);
+      });
+
+      function renderStylePaletteSwatches(styleObj) {
+        const container = document.getElementById("stylePalettePreview");
+        container.innerHTML = "";
+        if (!styleObj || !styleObj.palette) return;
+        for (const [k, hex] of Object.entries(styleObj.palette)) {
+          const sw = document.createElement("div");
+          sw.className = "w-5 h-5 rounded-md border border-white/20";
+          sw.style.backgroundColor = hex;
+          sw.title = `${k}: ${hex}`;
+          container.appendChild(sw);
+        }
+      }
+
+      document.getElementById("btnOpenStyleModal").onclick = () => {
+        document.getElementById("styleJsonTextarea").value = JSON.stringify(styleConfig, null, 2);
+        document.getElementById("styleJsonError").classList.add("hidden");
+        renderStylePaletteSwatches(styleConfig);
+        openModal("modalStyle");
+      };
+
+      document.getElementById("styleFileInput").onchange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const text = await file.text();
+        document.getElementById("styleJsonTextarea").value = text;
+        e.target.value = "";
+      };
+
+      document.getElementById("btnResetDefaultStyle").onclick = () => {
+        document.getElementById("styleJsonTextarea").value = JSON.stringify(DEFAULT_STYLE, null, 2);
+        renderStylePaletteSwatches(DEFAULT_STYLE);
+      };
+
+      document.getElementById("btnApplyStyleJson").onclick = () => {
+        const errEl = document.getElementById("styleJsonError");
+        try {
+          const parsed = JSON.parse(document.getElementById("styleJsonTextarea").value);
+          styleConfig = Object.assign({}, DEFAULT_STYLE, parsed, {
+            palette: Object.assign({}, DEFAULT_STYLE.palette, parsed.palette || {}),
+            fonts: Object.assign({}, DEFAULT_STYLE.fonts, parsed.fonts || {}),
+            caption_pill: Object.assign({}, DEFAULT_STYLE.caption_pill, parsed.caption_pill || {})
+          });
+          saveStyleToStorage();
+          errEl.classList.add("hidden");
+          closeModal("modalStyle");
+          renderFrameAtTime(currentTime);
+        } catch (err) {
+          errEl.textContent = "Invalid JSON: " + err.message;
+          errEl.classList.remove("hidden");
+        }
+      };
+
+      // Project JSON Modal
+      document.getElementById("btnOpenProjectModal").onclick = () => {
+        document.getElementById("projectJsonTextarea").value = JSON.stringify(projectData, null, 2);
+        document.getElementById("projectJsonError").classList.add("hidden");
+        openModal("modalProject");
+      };
+
+      document.getElementById("projectFileInput").onchange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const text = await file.text();
+        document.getElementById("projectJsonTextarea").value = text;
+        e.target.value = "";
+      };
+
+      document.getElementById("btnLoadDemoProject").onclick = () => {
+        document.getElementById("projectJsonTextarea").value = JSON.stringify(DEFAULT_PROJECT, null, 2);
+      };
+
+      document.getElementById("btnApplyProjectJson").onclick = () => {
+        const errEl = document.getElementById("projectJsonError");
+        try {
+          const parsed = JSON.parse(document.getElementById("projectJsonTextarea").value);
+          loadNormalizedProjectIntoEditor(parsed);
+          errEl.classList.add("hidden");
+          closeModal("modalProject");
+        } catch (err) {
+          errEl.textContent = "Invalid JSON: " + err.message;
+          errEl.classList.remove("hidden");
+        }
+      };
+
+      function loadNormalizedProjectIntoEditor(rawObj) {
+        pausePlayback();
+        projectData = normalizeProject(rawObj);
+        selectedSceneIndex = 0;
+        selectedAssetKey = Object.keys(projectData.assets)[0] || null;
+        saveProjectToStorage();
+        rebuildSvgCache(() => renderFrameAtTime(currentTime));
+        renderSceneList();
+        renderSceneInspector();
+        renderAssetsInspector();
+        seekTo(0.65);
+      }
+
+      // New Project (Keep Style)
+      document.getElementById("btnNewProjectKeepStyle").onclick = () => {
+        if (!confirm("Start a blank new project? Your locked Style JSON will be preserved.")) return;
+        loadNormalizedProjectIntoEditor({
+          title: "New Explainer Project",
+          assets: {
+            hero_circle: `<circle cx="100" cy="100" r="76" fill="${styleConfig.palette.primary}" stroke="${styleConfig.palette.text_primary}" stroke-width="5"/><polygon points="100,48 118,86 160,92 128,120 136,162 100,142 64,162 72,120 40,92 82,86" fill="${styleConfig.palette.secondary}"/>`
+          },
+          scenes: [
+            {
+              id: "sc_new_1",
+              template: "title_hook",
+              heading: "Your Hook Title Here",
+              subtext: "Edit heading, narration, and SVGs on the right",
+              narration: "Start writing your story here and watch captions sync automatically.",
+              duration_sec: 5,
+              placements: [
+                { asset_id: "hero_circle", x: 0.5, y: 0.56, scale: 1.3, animation: "zoom_in", label: "" }
+              ]
+            }
+          ]
+        });
+      };
+
+      // Downloads
+      function downloadJsonFile(filename, obj) {
+        const blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      document.getElementById("btnDownloadStyle").onclick = () => downloadJsonFile("explainer-video-skill.json", styleConfig);
+      document.getElementById("btnDownloadProject").onclick = () => downloadJsonFile("project-scenes.json", projectData);
+
+      // =========================================================================
+      // 12. AI GENERATOR & MULTI-PROVIDER SETTINGS
+      // =========================================================================
+      function syncAISettingsUI() {
+        const provider = aiSettings.provider;
+        document.getElementById("aiProviderBadge").textContent = provider;
+
+        document.querySelectorAll(".ai-provider-btn").forEach(btn => {
+          const isSel = btn.dataset.provider === provider;
+          btn.className = isSel
+            ? "ai-provider-btn px-3 py-2 rounded-xl border text-xs font-semibold text-left transition bg-indigo-950/70 border-indigo-500 ring-1 ring-indigo-500"
+            : "ai-provider-btn px-3 py-2 rounded-xl border text-xs font-semibold text-left transition bg-slate-950 border-slate-800 hover:border-slate-700";
+        });
+
+        document.getElementById("configOllama").classList.toggle("hidden", provider !== "ollama");
+        document.getElementById("configGemini").classList.toggle("hidden", provider !== "gemini");
+        document.getElementById("configOpenAI").classList.toggle("hidden", provider !== "openai");
+        document.getElementById("configManual").classList.toggle("hidden", provider !== "manual");
+
+        document.getElementById("btnGenerateAILabel").textContent =
+          provider === "manual" ? "Copy Prompt to Clipboard" : "Generate Video Scenes & SVGs";
+
+        document.getElementById("inputOllamaUrl").value = aiSettings.ollamaUrl;
+        document.getElementById("inputOllamaModel").value = aiSettings.ollamaModel;
+        document.getElementById("inputGeminiKey").value = aiSettings.geminiKey;
+        document.getElementById("inputGeminiModel").value = aiSettings.geminiModel;
+        document.getElementById("inputOpenAIUrl").value = aiSettings.openaiUrl;
+        document.getElementById("inputOpenAIKey").value = aiSettings.openaiKey;
+        document.getElementById("inputOpenAIModel").value = aiSettings.openaiModel;
+      }
+
+      document.getElementById("btnOpenAIModal").onclick = () => {
+        syncAISettingsUI();
+        document.getElementById("aiStatusMsg").textContent = "";
+        openModal("modalAI");
+      };
+
+      document.querySelectorAll(".ai-provider-btn").forEach(btn => {
+        btn.onclick = () => {
+          aiSettings.provider = btn.dataset.provider;
+          saveAISettingsToStorage();
+          syncAISettingsUI();
+        };
+      });
+
+      ["inputOllamaUrl", "inputOllamaModel", "inputGeminiKey", "inputGeminiModel", "inputOpenAIUrl", "inputOpenAIKey", "inputOpenAIModel"].forEach(id => {
+        const el = document.getElementById(id);
+        const map = {
+          inputOllamaUrl: "ollamaUrl",
+          inputOllamaModel: "ollamaModel",
+          inputGeminiKey: "geminiKey",
+          inputGeminiModel: "geminiModel",
+          inputOpenAIUrl: "openaiUrl",
+          inputOpenAIKey: "openaiKey",
+          inputOpenAIModel: "openaiModel"
+        };
+        el.oninput = () => {
+          aiSettings[map[id]] = el.value.trim();
+          saveAISettingsToStorage();
+        };
+        el.onchange = el.oninput;
+      });
+
+      function buildStrictAIPrompt(topic, durationSec) {
+        const pal = styleConfig.palette;
+        const systemPrompt = `You are a 2D flat-vector explainer video director and SVG illustrator.
+Return ONLY valid JSON (no markdown fences, no commentary) matching this exact schema:
+{
+  "title": "Short video title",
+  "assets": {
+    "asset_key_snake_case": "<circle .../><rect .../><path .../>"
+  },
+  "scenes": [
+    {
+      "id": "sc_1",
+      "template": "title_hook | diagram_callout | split_comparison | step_timeline | metric_counter",
+      "heading": "Punchy 3-7 word heading",
+      "subtext": "Optional short subtitle",
+      "narration": "Natural spoken voiceover sentence(s) timed cleanly for this scene.",
+      "duration_sec": 5.0,
+      "placements": [
+        { "asset_id": "asset_key_snake_case", "x": 0.5, "y": 0.55, "scale": 1.2, "animation": "zoom_in | slide_left | slide_right | float | pulse | fade_in", "label": "Optional short callout" }
+      ],
+      "left_title": "Used only if split_comparison",
+      "left_text": "Used only if split_comparison",
+      "right_title": "Used only if split_comparison",
+      "right_text": "Used only if split_comparison",
+      "steps": [{ "title": "Step 1", "detail": "Short detail" }],
+      "metric_value": 85,
+      "metric_prefix": "",
+      "metric_suffix": "%",
+      "metric_label": "Used only if metric_counter"
+    }
+  ]
+}
+
+CRITICAL RULES:
+1. Every SVG in "assets" MUST contain clean flat-vector primitives (<circle>, <rect>, <path>, <polygon>, <ellipse>, <line>) designed inside a 0 0 200 200 coordinate space. Use these palette colors: primary=${pal.primary}, secondary=${pal.secondary}, accent=${pal.accent}, danger=${pal.danger}, surface=${pal.surface}, text=${pal.text_primary}.
+2. Keep placements centered nicely in 9:16 vertical space (x between 0.2 and 0.8, y between 0.36 and 0.68 so headings at top and captions at bottom stay clear).
+3. Use a variety of templates across scenes (start with title_hook, include diagram_callout, split_comparison, step_timeline, or metric_counter where appropriate).
+4. Sum of all scene "duration_sec" values MUST approximately equal ${durationSec} seconds.`;
+
+        const userPrompt = `Create a ${durationSec}-second vertical 9:16 flat-vector explainer video about: "${topic}".`;
+        return { systemPrompt, userPrompt };
+      }
+
+      function extractJsonFromAIResponse(text) {
+        let cleaned = String(text || "").trim();
+        // Strip markdown code blocks if present
+        const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+        if (fenceMatch) cleaned = fenceMatch[1].trim();
+        // Fallback: find outermost { ... }
+        const firstBrace = cleaned.indexOf("{");
+        const lastBrace = cleaned.lastIndexOf("}");
+        if (firstBrace !== -1 && lastBrace > firstBrace) {
+          cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+        }
+        return JSON.parse(cleaned);
+      }
+
+      async function generateViaAI() {
+        const topic = document.getElementById("inputTopic").value.trim();
+        const duration = Math.max(10, Number(document.getElementById("inputTargetDuration").value) || 45);
+        const statusEl = document.getElementById("aiStatusMsg");
+        const spinner = document.getElementById("btnGenerateAISpinner");
+
+        if (!topic) {
+          statusEl.textContent = "Please enter a video topic first.";
+          statusEl.className = "text-xs text-rose-400";
+          return;
+        }
+
+        const { systemPrompt, userPrompt } = buildStrictAIPrompt(topic, duration);
+
+        if (aiSettings.provider === "manual") {
+          const fullPrompt = `${systemPrompt}\n\nUSER REQUEST:\n${userPrompt}`;
+          await navigator.clipboard.writeText(fullPrompt);
+          statusEl.textContent = "Prompt copied to clipboard! Paste into any AI chat, then paste the JSON below.";
+          statusEl.className = "text-xs text-emerald-400";
+          return;
+        }
+
+        spinner.classList.remove("hidden");
+        statusEl.textContent = `Calling ${aiSettings.provider}...`;
+        statusEl.className = "text-xs text-indigo-300";
+
+        try {
+          let rawText = "";
+
+          if (aiSettings.provider === "ollama") {
+            const base = aiSettings.ollamaUrl.replace(/\/+$/, "");
+            const res = await fetch(`${base}/api/chat`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                model: aiSettings.ollamaModel || "llama3.2",
+                stream: false,
+                format: "json",
+                messages: [
+                  { role: "system", content: systemPrompt },
+                  { role: "user", content: userPrompt }
+                ]
+              })
+            });
+            if (!res.ok) throw new Error(`Ollama HTTP ${res.status}: ${await res.text()}`);
+            const data = await res.json();
+            rawText = data.message?.content || data.response || "";
+
+          } else if (aiSettings.provider === "gemini") {
+            if (!aiSettings.geminiKey) throw new Error("Please enter your Gemini API Key.");
+            const model = aiSettings.geminiModel || "gemini-2.5-flash";
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(aiSettings.geminiKey)}`;
+            const res = await fetch(url, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+                generationConfig: { responseMimeType: "application/json" }
+              })
+            });
+            if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${await res.text()}`);
+            const data = await res.json();
+            rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+
+          } else if (aiSettings.provider === "openai") {
+            const base = aiSettings.openaiUrl.replace(/\/+$/, "");
+            const headers = { "Content-Type": "application/json" };
+            if (aiSettings.openaiKey) headers["Authorization"] = `Bearer ${aiSettings.openaiKey}`;
+
+            const payload = {
+              model: aiSettings.openaiModel || "gpt-4o-mini",
+              messages: [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: userPrompt }
+              ],
+              response_format: { type: "json_object" }
+            };
+
+            let res = await fetch(`${base}/chat/completions`, {
+              method: "POST",
+              headers,
+              body: JSON.stringify(payload)
+            });
+
+            // Retry without response_format if endpoint doesn't support it
+            if (!res.ok && res.status === 400) {
+              delete payload.response_format;
+              res = await fetch(`${base}/chat/completions`, {
+                method: "POST",
+                headers,
+                body: JSON.stringify(payload)
+              });
+            }
+
+            if (!res.ok) throw new Error(`API HTTP ${res.status}: ${await res.text()}`);
+            const data = await res.json();
+            rawText = data.choices?.[0]?.message?.content || "";
+          }
+
+          const parsedJson = extractJsonFromAIResponse(rawText);
+          document.getElementById("manualJsonOutput").value = JSON.stringify(parsedJson, null, 2);
+          loadNormalizedProjectIntoEditor(parsedJson);
+          statusEl.textContent = "Generated and loaded into editor!";
+          statusEl.className = "text-xs text-emerald-400";
+          setTimeout(() => closeModal("modalAI"), 500);
+        } catch (err) {
+          console.error(err);
+          statusEl.textContent = `Error: ${err.message}`;
+          statusEl.className = "text-xs text-rose-400";
+        } finally {
+          spinner.classList.add("hidden");
+        }
+      }
+
+      document.getElementById("btnGenerateAI").onclick = generateViaAI;
+
+      document.getElementById("btnCopyManualPrompt").onclick = async () => {
+        const topic = document.getElementById("inputTopic").value.trim() || "How Solar Panels Work";
+        const duration = Math.max(10, Number(document.getElementById("inputTargetDuration").value) || 45);
+        const { systemPrompt, userPrompt } = buildStrictAIPrompt(topic, duration);
+        await navigator.clipboard.writeText(`${systemPrompt}\n\nUSER REQUEST:\n${userPrompt}`);
+        const statusEl = document.getElementById("aiStatusMsg");
+        statusEl.textContent = "Prompt copied to clipboard!";
+        statusEl.className = "text-xs text-emerald-400";
+      };
+
+      document.getElementById("btnImportManualJson").onclick = () => {
+        const statusEl = document.getElementById("aiStatusMsg");
+        try {
+          const parsed = extractJsonFromAIResponse(document.getElementById("manualJsonOutput").value);
+          loadNormalizedProjectIntoEditor(parsed);
+          closeModal("modalAI");
+        } catch (err) {
+          statusEl.textContent = "Invalid pasted JSON: " + err.message;
+          statusEl.className = "text-xs text-rose-400";
+        }
+      };
+
+      // =========================================================================
+      // 13. AUDIO UPLOAD & ZERO-API .WEBM EXPORT
+      // =========================================================================
+      document.getElementById("audioFileInput").onchange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        pausePlayback();
+
+        if (audioObjectUrl) URL.revokeObjectURL(audioObjectUrl);
+        audioFileName = file.name;
+        audioArrayBuffer = await file.arrayBuffer();
+        audioObjectUrl = URL.createObjectURL(file);
+
+        audioElement = new Audio(audioObjectUrl);
+        audioElement.preload = "auto";
+
+        document.getElementById("audioLabel").textContent = file.name;
+        document.getElementById("btnClearAudio").classList.remove("hidden");
+        e.target.value = "";
+      };
+
+      document.getElementById("btnClearAudio").onclick = () => {
+        pausePlayback();
+        if (audioObjectUrl) URL.revokeObjectURL(audioObjectUrl);
+        audioElement = null;
+        audioObjectUrl = null;
+        audioArrayBuffer = null;
+        audioFileName = "";
+        document.getElementById("audioLabel").textContent = "Upload Audio";
+        document.getElementById("btnClearAudio").classList.add("hidden");
+      };
+
+      document.getElementById("btnExportWebm").onclick = exportWebmVideo;
+      document.getElementById("btnCancelExport").onclick = () => { cancelExportFlag = true; };
+
+      async function exportWebmVideo() {
+        if (isExporting || projectData.scenes.length === 0) return;
+        pausePlayback();
+
+        isExporting = true;
+        cancelExportFlag = false;
+
+        const overlay = document.getElementById("exportOverlay");
+        const statusText = document.getElementById("exportStatusText");
+        const progressBar = document.getElementById("exportProgressBar");
+        overlay.classList.remove("hidden");
+        progressBar.style.width = "0%";
+        statusText.textContent = "Initializing 30 FPS canvas stream...";
+
+        const fps = Number(styleConfig.fps) || 30;
+        const totalDuration = getTotalDuration();
+        const totalFrames = Math.ceil(totalDuration * fps);
+
+        let exportAudioCtx = null;
+        let audioSource = null;
+        let mediaStream = null;
+        let recorder = null;
+
+        try {
+          const canvasStream = canvas.captureStream(fps);
+          const tracks = [...canvasStream.getVideoTracks()];
+
+          if (audioArrayBuffer) {
+            statusText.textContent = "Decoding audio track...";
+            exportAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const decodedBuffer = await exportAudioCtx.decodeAudioData(audioArrayBuffer.slice(0));
+            const dest = exportAudioCtx.createMediaStreamDestination();
+            audioSource = exportAudioCtx.createBufferSource();
+            audioSource.buffer = decodedBuffer;
+            audioSource.connect(dest);
+            tracks.push(...dest.stream.getAudioTracks());
+          }
+
+          mediaStream = new MediaStream(tracks);
+
+          const mimeCandidates = [
+            "video/webm;codecs=vp9,opus",
+            "video/webm;codecs=vp8,opus",
+            "video/webm;codecs=vp9",
+            "video/webm"
+          ];
+          const mimeType = mimeCandidates.find(m => MediaRecorder.isTypeSupported(m)) || "";
+          recorder = mimeType
+            ? new MediaRecorder(mediaStream, { mimeType, videoBitsPerSecond: 6_000_000 })
+            : new MediaRecorder(mediaStream);
+
+          const chunks = [];
+          recorder.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+          };
+
+          const recordingStopped = new Promise(resolve => {
+            recorder.onstop = resolve;
+          });
+
+          recorder.start(250);
+          if (audioSource) {
+            audioSource.start(0);
+          }
+
+          const frameDurationMs = 1000 / fps;
+          const startWallMs = performance.now();
+
+          for (let frame = 0; frame <= totalFrames; frame++) {
+            if (cancelExportFlag) break;
+
+            const simTime = Math.min(frame / fps, totalDuration);
+            renderFrameAtTime(simTime);
+
+            const pct = Math.round((frame / totalFrames) * 100);
+            progressBar.style.width = `${pct}%`;
+            statusText.textContent = `Recording frame ${frame} / ${totalFrames} (${pct}%)`;
+
+            // Maintain real-time pacing for MediaRecorder & audio sync
+            const targetWallMs = startWallMs + (frame + 1) * frameDurationMs;
+            const waitMs = targetWallMs - performance.now();
+            if (waitMs > 1) {
+              await new Promise(r => setTimeout(r, waitMs));
+            } else {
+              await new Promise(r => setTimeout(r, 0));
+            }
+          }
+
+          if (audioSource) {
+            try { audioSource.stop(); } catch (_) {}
+          }
+          if (recorder.state !== "inactive") {
+            recorder.stop();
+          }
+          await recordingStopped;
+
+          if (!cancelExportFlag && chunks.length > 0) {
+            const blob = new Blob(chunks, { type: mimeType || "video/webm" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            const safeTitle = (projectData.title || "explainer-video").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+            a.download = `${safeTitle}.webm`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 2000);
+          }
+        } catch (err) {
+          console.error("Export error:", err);
+          alert("Video export failed: " + err.message);
+        } finally {
+          if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
+          if (exportAudioCtx) exportAudioCtx.close().catch(() => {});
+          overlay.classList.add("hidden");
+          isExporting = false;
+          renderFrameAtTime(currentTime);
+        }
+      }
+
+      // =========================================================================
+      // 14. GLOBAL CONTROLS & INITIALIZATION
+      // =========================================================================
+      btnPlayPause.onclick = () => {
+        if (isPlaying) pausePlayback();
+        else startPlayback();
+      };
+
+      btnResetPlayhead.onclick = () => {
+        pausePlayback();
+        seekTo(0);
+      };
+
+      timelineScrubber.oninput = (e) => {
+        pausePlayback();
+        seekTo(Number(e.target.value));
+      };
+
+      document.getElementById("btnAddScene").onclick = () => {
+        const firstAsset = Object.keys(projectData.assets)[0] || "";
+        projectData.scenes.push({
+          id: `sc_${Date.now()}`,
+          template: "title_hook",
+          heading: "New Scene Heading",
+          subtext: "Supporting subtitle text",
+          narration: "Add your voiceover narration line here.",
+          duration_sec: 4.5,
+          placements: firstAsset ? [{ asset_id: firstAsset, x: 0.5, y: 0.56, scale: 1.2, animation: "zoom_in", label: "" }] : [],
+          left_title: "Before",
+          left_text: "Old manual process",
+          right_title: "After",
+          right_text: "Automated results",
+          steps: [
+            { title: "Step 1", detail: "Start here" },
+            { title: "Step 2", detail: "Continue here" }
+          ],
+          metric_value: 90,
+          metric_prefix: "",
+          metric_suffix: "%",
+          metric_label: "Impact Metric"
+        });
+        selectedSceneIndex = projectData.scenes.length - 1;
+        saveProjectToStorage();
+        renderSceneList();
+        renderSceneInspector();
+        seekTo(getSceneStartTime(selectedSceneIndex) + 0.65);
+      };
+
+      // Right Inspector Tabs
+      tabSceneInspector.onclick = () => {
+        activeInspectorTab = "scene";
+        tabSceneInspector.className = "flex-1 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 border-indigo-500 text-indigo-400 transition";
+        tabAssetsInspector.className = "flex-1 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition";
+        panelSceneInspector.classList.remove("hidden");
+        panelAssetsInspector.classList.add("hidden");
+      };
+
+      tabAssetsInspector.onclick = () => {
+        activeInspectorTab = "assets";
+        tabAssetsInspector.className = "flex-1 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 border-indigo-500 text-indigo-400 transition";
+        tabSceneInspector.className = "flex-1 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition";
+        panelAssetsInspector.classList.remove("hidden");
+        panelSceneInspector.classList.add("hidden");
+        renderAssetsInspector();
+      };
+
+      // Spacebar shortcut for Play/Pause when not typing in inputs
+      window.addEventListener("keydown", (e) => {
+        if (e.code === "Space" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
+          e.preventDefault();
+          if (isPlaying) pausePlayback();
+          else startPlayback();
+        }
+      });
+
+      function escapeHtml(str) {
+        return String(str ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function escapeAttr(str) {
+        return escapeHtml(str).replace(/'/g, "&#39;");
+      }
+
+      // Boot Application
+      function init() {
+        syncAISettingsUI();
+        rebuildSvgCache(() => renderFrameAtTime(currentTime));
+        renderSceneList();
+        renderSceneInspector();
+        renderAssetsInspector();
+        seekTo(0.65); // Show hero animation settled cleanly on initial load
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

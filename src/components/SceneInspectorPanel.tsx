@@ -1,0 +1,474 @@
+import { Plus, Trash2 } from 'lucide-react';
+import type { AnimationType, Placement, SceneItem, TemplateType } from '../types/studio';
+import { ANIMATIONS, TEMPLATES } from '../utils/defaults';
+
+interface SceneInspectorPanelProps {
+  scene: SceneItem | undefined;
+  sceneIndex: number;
+  assetKeys: string[];
+  onUpdateScene: (patch: Partial<SceneItem>, rebuildSidebar?: boolean) => void;
+}
+
+export function SceneInspectorPanel({
+  scene,
+  sceneIndex,
+  assetKeys,
+  onUpdateScene,
+}: SceneInspectorPanelProps) {
+  if (!scene) {
+    return (
+      <div className="p-6 text-center text-sm text-slate-400">
+        No scene selected. Add a scene to edit its properties.
+      </div>
+    );
+  }
+
+  const updatePlacement = (idx: number, patch: Partial<Placement>) => {
+    const next = scene.placements.map((p, i) => (i === idx ? { ...p, ...patch } : p));
+    onUpdateScene({ placements: next });
+  };
+
+  const removePlacement = (idx: number) => {
+    onUpdateScene({ placements: scene.placements.filter((_, i) => i !== idx) });
+  };
+
+  const addPlacement = () => {
+    onUpdateScene({
+      placements: [
+        ...scene.placements,
+        {
+          asset_id: assetKeys[0] || '',
+          x: 0.5,
+          y: 0.55,
+          scale: 1.0,
+          animation: 'zoom_in',
+          label: '',
+        },
+      ],
+    });
+  };
+
+  const updateStep = (idx: number, field: 'title' | 'detail', value: string) => {
+    const next = scene.steps.map((st, i) => (i === idx ? { ...st, [field]: value } : st));
+    onUpdateScene({ steps: next });
+  };
+
+  const addStep = () => {
+    onUpdateScene({
+      steps: [
+        ...scene.steps,
+        { title: `Step ${scene.steps.length + 1}`, detail: 'Describe this step' },
+      ],
+    });
+  };
+
+  const removeStep = (idx: number) => {
+    onUpdateScene({ steps: scene.steps.filter((_, i) => i !== idx) });
+  };
+
+  return (
+    <div className="p-4 space-y-5 text-sm">
+      <div className="flex items-center justify-between text-xs text-slate-400 border-b border-slate-800/80 pb-2.5">
+        <span>Scene {sceneIndex + 1} Properties</span>
+        <span className="font-mono tabular-nums">{Number(scene.duration_sec).toFixed(1)}s</span>
+      </div>
+
+      <div className="grid grid-cols-3 gap-2.5">
+        <div className="col-span-2">
+          <label htmlFor="inspTemplate" className="block text-xs font-medium text-slate-400 mb-1">
+            Template
+          </label>
+          <select
+            id="inspTemplate"
+            value={scene.template}
+            onChange={(e) => onUpdateScene({ template: e.target.value as TemplateType }, true)}
+            className="w-full min-h-[40px] lg:min-h-0 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+          >
+            {TEMPLATES.map((t) => (
+              <option key={t.value} value={t.value}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor="inspDuration" className="block text-xs font-medium text-slate-400 mb-1">
+            Duration (s)
+          </label>
+          <input
+            id="inspDuration"
+            type="number"
+            min={0.5}
+            max={60}
+            step={0.5}
+            value={scene.duration_sec}
+            onChange={(e) =>
+              onUpdateScene({ duration_sec: Math.max(0.5, Number(e.target.value) || 4) }, true)
+            }
+            className="w-full min-h-[40px] lg:min-h-0 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs font-mono tabular-nums text-white focus:outline-none focus:border-indigo-500"
+          />
+        </div>
+      </div>
+
+      <div>
+        <label htmlFor="inspHeading" className="block text-xs font-medium text-slate-400 mb-1">
+          Heading
+        </label>
+        <input
+          id="inspHeading"
+          type="text"
+          value={scene.heading}
+          onChange={(e) => onUpdateScene({ heading: e.target.value }, true)}
+          className="w-full min-h-[40px] lg:min-h-0 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+        />
+      </div>
+
+      <div>
+        <label htmlFor="inspSubtext" className="block text-xs font-medium text-slate-400 mb-1">
+          Subtext (optional)
+        </label>
+        <input
+          id="inspSubtext"
+          type="text"
+          value={scene.subtext}
+          onChange={(e) => onUpdateScene({ subtext: e.target.value })}
+          className="w-full min-h-[40px] lg:min-h-0 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+        />
+      </div>
+
+      <div>
+        <label htmlFor="inspNarration" className="block text-xs font-medium text-slate-400 mb-1">
+          Narration &amp; Captions
+        </label>
+        <textarea
+          id="inspNarration"
+          rows={3}
+          value={scene.narration}
+          onChange={(e) => onUpdateScene({ narration: e.target.value }, true)}
+          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white leading-relaxed focus:outline-none focus:border-indigo-500"
+        />
+      </div>
+
+      {scene.template === 'split_comparison' && (
+        <section className="pt-4 border-t border-slate-800 space-y-3">
+          <h3 className="text-xs font-semibold text-amber-300">Split Comparison Cards</h3>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label htmlFor="inspLeftTitle" className="block text-[11px] text-slate-400 mb-1">
+                Left Title
+              </label>
+              <input
+                id="inspLeftTitle"
+                type="text"
+                value={scene.left_title}
+                onChange={(e) => onUpdateScene({ left_title: e.target.value })}
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label htmlFor="inspRightTitle" className="block text-[11px] text-slate-400 mb-1">
+                Right Title
+              </label>
+              <input
+                id="inspRightTitle"
+                type="text"
+                value={scene.right_title}
+                onChange={(e) => onUpdateScene({ right_title: e.target.value })}
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label htmlFor="inspLeftText" className="block text-[11px] text-slate-400 mb-1">
+                Left Text
+              </label>
+              <input
+                id="inspLeftText"
+                type="text"
+                value={scene.left_text}
+                onChange={(e) => onUpdateScene({ left_text: e.target.value })}
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label htmlFor="inspRightText" className="block text-[11px] text-slate-400 mb-1">
+                Right Text
+              </label>
+              <input
+                id="inspRightText"
+                type="text"
+                value={scene.right_text}
+                onChange={(e) => onUpdateScene({ right_text: e.target.value })}
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+        </section>
+      )}
+
+      {scene.template === 'metric_counter' && (
+        <section className="pt-4 border-t border-slate-800 space-y-3">
+          <h3 className="text-xs font-semibold text-amber-300">Metric Counter</h3>
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label htmlFor="inspMetricPrefix" className="block text-[11px] text-slate-400 mb-1">
+                Prefix
+              </label>
+              <input
+                id="inspMetricPrefix"
+                type="text"
+                value={scene.metric_prefix}
+                onChange={(e) => onUpdateScene({ metric_prefix: e.target.value })}
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label htmlFor="inspMetricValue" className="block text-[11px] text-slate-400 mb-1">
+                Target
+              </label>
+              <input
+                id="inspMetricValue"
+                type="number"
+                step="any"
+                value={scene.metric_value}
+                onChange={(e) => onUpdateScene({ metric_value: Number(e.target.value) || 0 })}
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono tabular-nums text-white focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label htmlFor="inspMetricSuffix" className="block text-[11px] text-slate-400 mb-1">
+                Suffix
+              </label>
+              <input
+                id="inspMetricSuffix"
+                type="text"
+                value={scene.metric_suffix}
+                onChange={(e) => onUpdateScene({ metric_suffix: e.target.value })}
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+          <div>
+            <label htmlFor="inspMetricLabel" className="block text-[11px] text-slate-400 mb-1">
+              Metric Label
+            </label>
+            <input
+              id="inspMetricLabel"
+              type="text"
+              value={scene.metric_label}
+              onChange={(e) => onUpdateScene({ metric_label: e.target.value })}
+              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+        </section>
+      )}
+
+      {scene.template === 'step_timeline' && (
+        <section className="pt-4 border-t border-slate-800 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-semibold text-amber-300">Timeline Steps</h3>
+            <button
+              type="button"
+              onClick={addStep}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-[11px] font-semibold text-white transition"
+            >
+              <Plus className="w-3 h-3" aria-hidden="true" />
+              <span>Step</span>
+            </button>
+          </div>
+          <div className="space-y-2">
+            {scene.steps.map((st, si) => (
+              <div key={si} className="flex items-start gap-2 pb-2 border-b border-slate-800/70 last:border-b-0">
+                <div className="flex-1 space-y-1.5">
+                  <input
+                    type="text"
+                    aria-label={`Step ${si + 1} title`}
+                    value={st.title}
+                    onChange={(e) => updateStep(si, 'title', e.target.value)}
+                    placeholder="Step title"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  />
+                  <input
+                    type="text"
+                    aria-label={`Step ${si + 1} detail`}
+                    value={st.detail}
+                    onChange={(e) => updateStep(si, 'detail', e.target.value)}
+                    placeholder="Step detail"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-300 focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => removeStep(si)}
+                  aria-label={`Remove step ${si + 1}`}
+                  className="p-2 rounded-lg text-rose-400 hover:bg-rose-950/60 transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="pt-4 border-t border-slate-800 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold text-slate-200">Asset Placements</h3>
+          <button
+            type="button"
+            onClick={addPlacement}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Add Asset</span>
+          </button>
+        </div>
+
+        {scene.placements.length === 0 ? (
+          <p className="text-xs text-slate-400 py-2">No assets placed in this scene.</p>
+        ) : (
+          <div className="space-y-3">
+            {scene.placements.map((p, pi) => (
+              <div
+                key={pi}
+                className="rounded-xl bg-slate-950/80 border border-slate-800 p-3 space-y-2.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-indigo-300">Asset {pi + 1}</span>
+                  <button
+                    type="button"
+                    onClick={() => removePlacement(pi)}
+                    aria-label={`Remove asset placement ${pi + 1}`}
+                    className="text-xs text-rose-400 hover:text-rose-300 px-1.5 py-0.5 rounded transition"
+                  >
+                    Remove
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label
+                      htmlFor={`pl-asset-${pi}`}
+                      className="block text-[11px] text-slate-400 mb-1"
+                    >
+                      Asset ID
+                    </label>
+                    <select
+                      id={`pl-asset-${pi}`}
+                      value={p.asset_id}
+                      onChange={(e) => updatePlacement(pi, { asset_id: e.target.value })}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    >
+                      <option value="">None</option>
+                      {assetKeys.map((k) => (
+                        <option key={k} value={k}>
+                          {k}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor={`pl-anim-${pi}`}
+                      className="block text-[11px] text-slate-400 mb-1"
+                    >
+                      Animation
+                    </label>
+                    <select
+                      id={`pl-anim-${pi}`}
+                      value={p.animation}
+                      onChange={(e) =>
+                        updatePlacement(pi, { animation: e.target.value as AnimationType })
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    >
+                      {ANIMATIONS.map((a) => (
+                        <option key={a.value} value={a.value}>
+                          {a.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label
+                      htmlFor={`pl-x-${pi}`}
+                      className="block text-[11px] text-slate-400 font-mono tabular-nums mb-1"
+                    >
+                      X {p.x.toFixed(2)}
+                    </label>
+                    <input
+                      id={`pl-x-${pi}`}
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={p.x}
+                      onChange={(e) => updatePlacement(pi, { x: Number(e.target.value) })}
+                      className="w-full accent-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor={`pl-y-${pi}`}
+                      className="block text-[11px] text-slate-400 font-mono tabular-nums mb-1"
+                    >
+                      Y {p.y.toFixed(2)}
+                    </label>
+                    <input
+                      id={`pl-y-${pi}`}
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={p.y}
+                      onChange={(e) => updatePlacement(pi, { y: Number(e.target.value) })}
+                      className="w-full accent-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor={`pl-scale-${pi}`}
+                      className="block text-[11px] text-slate-400 font-mono tabular-nums mb-1"
+                    >
+                      Scale {p.scale.toFixed(2)}
+                    </label>
+                    <input
+                      id={`pl-scale-${pi}`}
+                      type="range"
+                      min={0.2}
+                      max={2.5}
+                      step={0.05}
+                      value={p.scale}
+                      onChange={(e) => updatePlacement(pi, { scale: Number(e.target.value) })}
+                      className="w-full accent-indigo-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor={`pl-label-${pi}`}
+                    className="block text-[11px] text-slate-400 mb-1"
+                  >
+                    Callout Label (optional)
+                  </label>
+                  <input
+                    id={`pl-label-${pi}`}
+                    type="text"
+                    value={p.label}
+                    onChange={(e) => updatePlacement(pi, { label: e.target.value })}
+                    placeholder="e.g., Core Engine"
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,945 @@
+import { useEffect, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Download,
+  FileJson,
+  FolderPlus,
+  Music,
+  Palette,
+  Sparkles,
+  Upload,
+  X,
+} from 'lucide-react';
+import type { AIProvider, AISettings, ProjectData, StyleConfig } from '../types/studio';
+import { DEFAULT_PROJECT, DEFAULT_STYLE } from '../utils/defaults';
+import {
+  buildStrictAIPrompt,
+  copyTextToClipboard,
+  extractJsonFromAIResponse,
+  normalizeStyle,
+} from '../utils/studioLogic';
+import { PWAInstallButton } from './PWAInstallButton';
+
+interface StyleModalProps {
+  open: boolean;
+  styleConfig: StyleConfig;
+  onClose: () => void;
+  onApply: (next: StyleConfig) => void;
+}
+
+export function StyleJsonModal({ open, styleConfig, onClose, onApply }: StyleModalProps) {
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setText(JSON.stringify(styleConfig, null, 2));
+      setError('');
+    }
+  }, [open, styleConfig]);
+
+  if (!open) return null;
+
+  let previewStyle = styleConfig;
+  try {
+    previewStyle = normalizeStyle(JSON.parse(text));
+  } catch {
+    // Keep last valid style for swatches while editing
+  }
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setText(await file.text());
+    setError('');
+    e.target.value = '';
+  };
+
+  const handleApply = () => {
+    try {
+      const parsed = JSON.parse(text);
+      onApply(normalizeStyle(parsed));
+      onClose();
+    } catch (err) {
+      setError(`Invalid JSON: ${(err as Error).message}`);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Locked Style JSON"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl">
+        <div className="p-4 border-b border-slate-800 flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-white">Locked Style JSON</h2>
+            <p className="text-xs text-slate-400">
+              Palette, aspect ratio, FPS, typography, stroke width, and caption pill.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Style JSON dialog"
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="p-4 flex-1 overflow-y-auto studio-scroll space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5" aria-label="Color palette preview">
+              {Object.entries(previewStyle.palette).map(([key, hex]) => (
+                <div
+                  key={key}
+                  title={`${key}: ${hex}`}
+                  className="w-5 h-5 rounded-md border border-white/20"
+                  style={{ backgroundColor: hex }}
+                />
+              ))}
+            </div>
+            <div className="flex items-center gap-2">
+              <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition">
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Upload JSON</span>
+                <input type="file" accept=".json,application/json" onChange={handleFile} className="hidden" />
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setText(JSON.stringify(DEFAULT_STYLE, null, 2));
+                  setError('');
+                }}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-amber-300 transition"
+              >
+                Reset Default
+              </button>
+            </div>
+          </div>
+
+          <textarea
+            aria-label="Style JSON editor"
+            spellCheck={false}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            className="w-full h-72 sm:h-80 bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-xs text-emerald-300 focus:outline-none focus:border-indigo-500"
+          />
+          {error && <p className="text-xs text-rose-400">{error}</p>}
+        </div>
+
+        <div className="p-4 border-t border-slate-800 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300 transition"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleApply}
+            className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition"
+          >
+            Save &amp; Lock Style
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface ProjectModalProps {
+  open: boolean;
+  projectData: ProjectData;
+  onClose: () => void;
+  onApply: (rawObj: unknown) => void;
+}
+
+export function ProjectJsonModal({ open, projectData, onClose, onApply }: ProjectModalProps) {
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setText(JSON.stringify(projectData, null, 2));
+      setError('');
+    }
+  }, [open, projectData]);
+
+  if (!open) return null;
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setText(await file.text());
+    setError('');
+    e.target.value = '';
+  };
+
+  const handleApply = () => {
+    try {
+      const parsed = JSON.parse(text);
+      onApply(parsed);
+      onClose();
+    } catch (err) {
+      setError(`Invalid JSON: ${(err as Error).message}`);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Project Scenes and Assets JSON"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl">
+        <div className="p-4 border-b border-slate-800 flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-white">Project Scenes &amp; Assets JSON</h2>
+            <p className="text-xs text-slate-400">
+              Paste or upload your assets dictionary and timed scenes array.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Project JSON dialog"
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="p-4 flex-1 overflow-y-auto studio-scroll space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition">
+              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Upload JSON</span>
+              <input type="file" accept=".json,application/json" onChange={handleFile} className="hidden" />
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                setText(JSON.stringify(DEFAULT_PROJECT, null, 2));
+                setError('');
+              }}
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-indigo-300 transition"
+            >
+              Load Demo Project
+            </button>
+          </div>
+
+          <textarea
+            aria-label="Project JSON editor"
+            spellCheck={false}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            className="w-full h-72 sm:h-80 bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-xs text-sky-300 focus:outline-none focus:border-indigo-500"
+          />
+          {error && <p className="text-xs text-rose-400">{error}</p>}
+        </div>
+
+        <div className="p-4 border-t border-slate-800 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300 transition"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleApply}
+            className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition"
+          >
+            Load Project
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface AIGeneratorModalProps {
+  open: boolean;
+  styleConfig: StyleConfig;
+  aiSettings: AISettings;
+  onUpdateSettings: (patch: Partial<AISettings>) => void;
+  onLoadProject: (rawObj: unknown) => void;
+  onClose: () => void;
+}
+
+const PROVIDERS: ReadonlyArray<{ id: AIProvider; title: string; subtitle: string }> = [
+  { id: 'ollama', title: 'Local Ollama', subtitle: 'Free · Private' },
+  { id: 'gemini', title: 'Google Gemini', subtitle: 'Direct REST API' },
+  { id: 'openai', title: 'OpenAI-Compatible', subtitle: 'Groq · OpenRouter · LM Studio' },
+  { id: 'manual', title: 'Manual / Zero-API', subtitle: 'Copy prompt & paste JSON' },
+];
+
+export function AIGeneratorModal({
+  open,
+  styleConfig,
+  aiSettings,
+  onUpdateSettings,
+  onLoadProject,
+  onClose,
+}: AIGeneratorModalProps) {
+  const [topic, setTopic] = useState('');
+  const [duration, setDuration] = useState(45);
+  const [manualJson, setManualJson] = useState('');
+  const [status, setStatus] = useState<{ text: string; tone: 'neutral' | 'ok' | 'err' | 'busy' }>({
+    text: '',
+    tone: 'neutral',
+  });
+  const [isGenerating, setIsGenerating] = useState(false);
+
+  if (!open) return null;
+
+  const handleCopyPrompt = async () => {
+    const cleanTopic = topic.trim() || 'How Solar Panels Work';
+    const dur = Math.max(10, Number(duration) || 45);
+    const { systemPrompt, userPrompt } = buildStrictAIPrompt(styleConfig, cleanTopic, dur);
+    const copied = await copyTextToClipboard(`${systemPrompt}\n\nUSER REQUEST:\n${userPrompt}`);
+    setStatus(
+      copied
+        ? { text: 'Prompt copied to clipboard. Paste it into any AI chat, then paste the JSON below.', tone: 'ok' }
+        : { text: 'Clipboard blocked. Please copy manually or allow clipboard permissions.', tone: 'err' },
+    );
+  };
+
+  const handleGenerate = async () => {
+    const cleanTopic = topic.trim();
+    const dur = Math.max(10, Number(duration) || 45);
+    if (!cleanTopic) {
+      setStatus({ text: 'Please enter a video topic first.', tone: 'err' });
+      return;
+    }
+
+    if (aiSettings.provider === 'manual') {
+      await handleCopyPrompt();
+      return;
+    }
+
+    const { systemPrompt, userPrompt } = buildStrictAIPrompt(styleConfig, cleanTopic, dur);
+    setIsGenerating(true);
+    setStatus({ text: `Calling ${aiSettings.provider}...`, tone: 'busy' });
+
+    try {
+      let rawText = '';
+      if (aiSettings.provider === 'ollama') {
+        const base = aiSettings.ollamaUrl.replace(/\/+$/, '');
+        const res = await fetch(`${base}/api/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: aiSettings.ollamaModel || 'llama3.2',
+            stream: false,
+            format: 'json',
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+          }),
+        });
+        if (!res.ok) throw new Error(`Ollama HTTP ${res.status}: ${await res.text()}`);
+        const data = (await res.json()) as { message?: { content?: string }; response?: string };
+        rawText = data.message?.content || data.response || '';
+      } else if (aiSettings.provider === 'gemini') {
+        if (!aiSettings.geminiKey) throw new Error('Please enter your Gemini API key.');
+        const model = aiSettings.geminiModel || 'gemini-2.5-flash';
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(aiSettings.geminiKey)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+            generationConfig: { responseMimeType: 'application/json' },
+          }),
+        });
+        if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${await res.text()}`);
+        const data = (await res.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      } else {
+        const base = aiSettings.openaiUrl.replace(/\/+$/, '');
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (aiSettings.openaiKey) headers.Authorization = `Bearer ${aiSettings.openaiKey}`;
+
+        const payload: Record<string, unknown> = {
+          model: aiSettings.openaiModel || 'gpt-4o-mini',
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+          response_format: { type: 'json_object' },
+        };
+
+        let res = await fetch(`${base}/chat/completions`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok && res.status === 400) {
+          delete payload.response_format;
+          res = await fetch(`${base}/chat/completions`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(payload),
+          });
+        }
+        if (!res.ok) throw new Error(`API HTTP ${res.status}: ${await res.text()}`);
+        const data = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        rawText = data.choices?.[0]?.message?.content || '';
+      }
+
+      const parsedJson = extractJsonFromAIResponse(rawText);
+      setManualJson(JSON.stringify(parsedJson, null, 2));
+      onLoadProject(parsedJson);
+      setStatus({ text: 'Generated and loaded into editor.', tone: 'ok' });
+      onClose();
+    } catch (err) {
+      setStatus({ text: `Error: ${(err as Error).message}`, tone: 'err' });
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleImportManual = () => {
+    try {
+      const parsed = extractJsonFromAIResponse(manualJson);
+      onLoadProject(parsed);
+      onClose();
+    } catch (err) {
+      setStatus({ text: `Invalid pasted JSON: ${(err as Error).message}`, tone: 'err' });
+    }
+  };
+
+  const toneClass =
+    status.tone === 'ok'
+      ? 'text-emerald-400'
+      : status.tone === 'err'
+        ? 'text-rose-400'
+        : status.tone === 'busy'
+          ? 'text-indigo-300'
+          : 'text-slate-400';
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="AI Scene and SVG Generator"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-3xl max-h-[92vh] flex flex-col shadow-2xl">
+        <div className="p-4 border-b border-slate-800 flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-white">AI Scene &amp; Vector Generator</h2>
+            <p className="text-xs text-slate-400">
+              All API keys and settings stay strictly in your browser local storage.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close AI Generator dialog"
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="p-4 flex-1 overflow-y-auto studio-scroll space-y-5">
+          <div>
+            <div className="text-xs font-semibold text-slate-300 mb-2">1. Select Provider</div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {PROVIDERS.map((p) => {
+                const selected = aiSettings.provider === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => onUpdateSettings({ provider: p.id })}
+                    className={`px-3 py-2.5 rounded-xl border text-left transition ${
+                      selected
+                        ? 'bg-indigo-950/70 border-indigo-500 ring-1 ring-indigo-500'
+                        : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold text-white">{p.title}</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">{p.subtitle}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5">
+            {aiSettings.provider === 'ollama' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="ollamaUrl" className="block text-[11px] text-slate-400 mb-1">
+                    Ollama Base URL
+                  </label>
+                  <input
+                    id="ollamaUrl"
+                    type="text"
+                    value={aiSettings.ollamaUrl}
+                    onChange={(e) => onUpdateSettings({ ollamaUrl: e.target.value.trim() })}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ollamaModel" className="block text-[11px] text-slate-400 mb-1">
+                    Model Name
+                  </label>
+                  <input
+                    id="ollamaModel"
+                    type="text"
+                    value={aiSettings.ollamaModel}
+                    onChange={(e) => onUpdateSettings({ ollamaModel: e.target.value.trim() })}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <p className="sm:col-span-2 text-[11px] text-slate-400">
+                  Tip: When hosted on Netlify HTTPS, start Ollama with{' '}
+                  <code className="font-mono text-amber-300">OLLAMA_ORIGINS=*</code>.
+                </p>
+              </div>
+            )}
+
+            {aiSettings.provider === 'gemini' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="geminiKey" className="block text-[11px] text-slate-400 mb-1">
+                    Gemini API Key (saved locally)
+                  </label>
+                  <input
+                    id="geminiKey"
+                    type="password"
+                    placeholder="AIza..."
+                    value={aiSettings.geminiKey}
+                    onChange={(e) => onUpdateSettings({ geminiKey: e.target.value.trim() })}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="geminiModel" className="block text-[11px] text-slate-400 mb-1">
+                    Model
+                  </label>
+                  <select
+                    id="geminiModel"
+                    value={aiSettings.geminiModel}
+                    onChange={(e) => onUpdateSettings({ geminiModel: e.target.value })}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  >
+                    <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+                    <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+                    <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {aiSettings.provider === 'openai' && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label htmlFor="openaiUrl" className="block text-[11px] text-slate-400 mb-1">
+                    Base URL
+                  </label>
+                  <input
+                    id="openaiUrl"
+                    type="text"
+                    value={aiSettings.openaiUrl}
+                    onChange={(e) => onUpdateSettings({ openaiUrl: e.target.value.trim() })}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="openaiKey" className="block text-[11px] text-slate-400 mb-1">
+                    API Key
+                  </label>
+                  <input
+                    id="openaiKey"
+                    type="password"
+                    placeholder="sk-..."
+                    value={aiSettings.openaiKey}
+                    onChange={(e) => onUpdateSettings({ openaiKey: e.target.value.trim() })}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="openaiModel" className="block text-[11px] text-slate-400 mb-1">
+                    Model Name
+                  </label>
+                  <input
+                    id="openaiModel"
+                    type="text"
+                    value={aiSettings.openaiModel}
+                    onChange={(e) => onUpdateSettings({ openaiModel: e.target.value.trim() })}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+              </div>
+            )}
+
+            {aiSettings.provider === 'manual' && (
+              <div className="text-xs text-slate-300 space-y-1">
+                <p className="font-semibold text-emerald-300">Zero-API Clipboard Mode Active</p>
+                <p className="text-slate-400">
+                  Enter your topic and duration, click Copy Prompt, paste it into any AI chat, and paste the JSON result below.
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <div className="text-xs font-semibold text-slate-300">2. Generate From Topic</div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div className="sm:col-span-3">
+                <label htmlFor="aiTopicInput" className="block text-[11px] text-slate-400 mb-1">
+                  Video Topic or Concept
+                </label>
+                <input
+                  id="aiTopicInput"
+                  type="text"
+                  value={topic}
+                  onChange={(e) => setTopic(e.target.value)}
+                  placeholder="e.g., How Compound Interest Multiplies Wealth Over Time"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div>
+                <label htmlFor="aiDurationInput" className="block text-[11px] text-slate-400 mb-1">
+                  Duration (sec)
+                </label>
+                <input
+                  id="aiDurationInput"
+                  type="number"
+                  min={10}
+                  max={300}
+                  value={duration}
+                  onChange={(e) => setDuration(Number(e.target.value) || 45)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={isGenerating}
+                onClick={handleGenerate}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-xs font-semibold text-white transition"
+              >
+                {isGenerating ? (
+                  <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                <span>
+                  {aiSettings.provider === 'manual'
+                    ? 'Copy Prompt to Clipboard'
+                    : 'Generate Scenes & SVGs'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyPrompt}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition"
+              >
+                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Copy Prompt Only</span>
+              </button>
+            </div>
+            {status.text && <p className={`text-xs ${toneClass}`}>{status.text}</p>}
+          </div>
+
+          <div className="pt-4 border-t border-slate-800 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="manualJsonArea" className="text-xs font-semibold text-slate-300">
+                Paste AI JSON Response
+              </label>
+              <button
+                type="button"
+                onClick={handleImportManual}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition"
+              >
+                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Load JSON</span>
+              </button>
+            </div>
+            <textarea
+              id="manualJsonArea"
+              value={manualJson}
+              onChange={(e) => setManualJson(e.target.value)}
+              placeholder='Paste JSON here: { "assets": {...}, "scenes": [...] }'
+              className="w-full h-32 bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-xs text-sky-300 focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface ConfirmModalProps {
+  open: boolean;
+  title: string;
+  message: string;
+  confirmLabel: string;
+  destructive?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+export function ConfirmModal({
+  open,
+  title,
+  message,
+  confirmLabel,
+  destructive = false,
+  onConfirm,
+  onCancel,
+}: ConfirmModalProps) {
+  if (!open) return null;
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div className="bg-slate-900 border border-slate-700 rounded-2xl p-5 w-full max-w-sm shadow-2xl space-y-4">
+        <div>
+          <h2 className="text-base font-bold text-white">{title}</h2>
+          <p className="text-sm text-slate-300 mt-1.5">{message}</p>
+        </div>
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="px-4 py-2 min-h-[40px] rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 transition"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className={`px-4 py-2 min-h-[40px] rounded-lg text-xs font-semibold text-white transition ${
+              destructive ? 'bg-rose-600 hover:bg-rose-500' : 'bg-indigo-600 hover:bg-indigo-500'
+            }`}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface MobileMenuSheetProps {
+  open: boolean;
+  audioFileName: string;
+  aiProvider: AIProvider;
+  onClose: () => void;
+  onOpenStyle: () => void;
+  onOpenProject: () => void;
+  onNewProject: () => void;
+  onOpenAI: () => void;
+  onUploadAudio: (file: File) => void;
+  onClearAudio: () => void;
+  onDownloadStyle: () => void;
+  onDownloadProject: () => void;
+}
+
+export function MobileMenuSheet({
+  open,
+  audioFileName,
+  aiProvider,
+  onClose,
+  onOpenStyle,
+  onOpenProject,
+  onNewProject,
+  onOpenAI,
+  onUploadAudio,
+  onClearAudio,
+  onDownloadStyle,
+  onDownloadProject,
+}: MobileMenuSheetProps) {
+  if (!open) return null;
+
+  const run = (fn: () => void) => {
+    onClose();
+    fn();
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Studio tools and export menu"
+      className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end bg-black/70 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="w-full rounded-t-3xl border-t border-slate-700 bg-slate-900 p-4 pb-safe max-h-[82vh] overflow-y-auto studio-scroll space-y-3"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="w-10 h-1 rounded-full bg-slate-700 mx-auto mb-1" aria-hidden="true" />
+        <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+          <h2 className="text-sm font-bold text-white">Studio Tools</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close studio tools menu"
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => run(onOpenStyle)}
+            className="min-h-[48px] flex items-center gap-2 px-3 rounded-xl border border-slate-700 bg-slate-800/80 text-xs font-medium text-slate-100"
+          >
+            <Palette className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+            <span>Style JSON</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => run(onOpenProject)}
+            className="min-h-[48px] flex items-center gap-2 px-3 rounded-xl border border-slate-700 bg-slate-800/80 text-xs font-medium text-slate-100"
+          >
+            <FileJson className="w-4 h-4 text-indigo-400 shrink-0" aria-hidden="true" />
+            <span>Project JSON</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => run(onNewProject)}
+            className="min-h-[48px] flex items-center gap-2 px-3 rounded-xl border border-slate-700 bg-slate-800/80 text-xs font-medium text-emerald-300"
+          >
+            <FolderPlus className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>New Project</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => run(onOpenAI)}
+            className="min-h-[48px] flex items-center gap-2 px-3 rounded-xl bg-indigo-600 text-xs font-semibold text-white"
+          >
+            <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">AI ({aiProvider})</span>
+          </button>
+        </div>
+
+        <div className="pt-2 border-t border-slate-800 space-y-2">
+          <div className="flex items-center gap-2">
+            <label className="flex-1 min-h-[44px] cursor-pointer flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs font-medium text-slate-200">
+              <Music className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
+              <span className="truncate">{audioFileName || 'Upload Audio Track'}</span>
+              <input
+                type="file"
+                accept="audio/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    onUploadAudio(file);
+                    onClose();
+                  }
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            {audioFileName && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClearAudio();
+                  onClose();
+                }}
+                aria-label="Remove uploaded audio"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border border-slate-700 bg-slate-950 text-rose-400"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => run(onDownloadStyle)}
+              className="min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 text-xs text-slate-200"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Download Style</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => run(onDownloadProject)}
+              className="min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 text-xs text-slate-200"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Download Project</span>
+            </button>
+          </div>
+
+          <PWAInstallButton fullWidth />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface ExportOverlayProps {
+  open: boolean;
+  progressPct: number;
+  statusText: string;
+  onCancel: () => void;
+}
+
+export function ExportOverlay({ open, progressPct, statusText, onCancel }: ExportOverlayProps) {
+  if (!open) return null;
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Exporting video"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div className="bg-slate-900 border border-slate-700 rounded-2xl p-6 w-full max-w-md text-center space-y-4 shadow-2xl">
+        <div className="w-11 h-11 rounded-full border-4 border-emerald-500/20 border-t-emerald-400 animate-spin mx-auto" />
+        <div>
+          <h2 className="text-base font-bold text-white">Rendering &amp; Exporting .webm</h2>
+          <p className="text-xs text-slate-400 mt-1">{statusText}</p>
+        </div>
+        <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+          <div
+            className="h-full bg-emerald-500 transition-all duration-100"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="px-4 py-2 min-h-[40px] rounded-lg bg-slate-800 hover:bg-rose-900/70 border border-slate-700 text-xs font-medium text-rose-300 transition"
+        >
+          Cancel Export
+        </button>
+      </div>
+    </div>
+  );
+}

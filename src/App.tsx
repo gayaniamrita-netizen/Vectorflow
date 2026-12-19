@@ -1,0 +1,1056 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Download,
+  FileJson,
+  Film,
+  FolderPlus,
+  Layers,
+  MoreHorizontal,
+  Music,
+  Palette,
+  Pause,
+  Play,
+  Shapes,
+  SkipBack,
+  SlidersHorizontal,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import type { AISettings, ProjectData, SceneItem, StyleConfig } from './types/studio';
+import { DEFAULT_AI_SETTINGS, DEFAULT_PROJECT, DEFAULT_STYLE, STORAGE_KEYS } from './utils/defaults';
+import {
+  clamp,
+  downloadJsonFile,
+  formatTime,
+  getSceneAtTime,
+  getSceneStartTime,
+  getTotalDuration,
+  loadJsonStorage,
+  normalizeProject,
+  normalizeStyle,
+  saveJsonStorage,
+} from './utils/studioLogic';
+import { renderFrameAtTime, syncSvgCache, type SvgCacheEntry } from './utils/canvasRenderer';
+import { SceneListPanel } from './components/SceneListPanel';
+import { SceneInspectorPanel } from './components/SceneInspectorPanel';
+import { AssetsInspectorPanel } from './components/AssetsInspectorPanel';
+import {
+  AIGeneratorModal,
+  ConfirmModal,
+  ExportOverlay,
+  MobileMenuSheet,
+  ProjectJsonModal,
+  StyleJsonModal,
+} from './components/StudioModals';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
+
+type MobileTab = 'preview' | 'scenes' | 'inspect' | 'assets';
+type InspectorTab = 'scene' | 'assets';
+
+const SEGMENT_COLORS = [
+  'bg-indigo-500/80',
+  'bg-amber-500/80',
+  'bg-emerald-500/80',
+  'bg-sky-500/80',
+  'bg-rose-500/80',
+];
+
+export default function App() {
+  const [styleConfig, setStyleConfig] = useState<StyleConfig>(() =>
+    normalizeStyle(loadJsonStorage(STORAGE_KEYS.STYLE, DEFAULT_STYLE)),
+  );
+  const [projectData, setProjectData] = useState<ProjectData>(() =>
+    normalizeProject(loadJsonStorage(STORAGE_KEYS.PROJECT, DEFAULT_PROJECT)),
+  );
+  const [aiSettings, setAISettings] = useState<AISettings>(() => ({
+    ...DEFAULT_AI_SETTINGS,
+    ...loadJsonStorage<Partial<AISettings>>(STORAGE_KEYS.AI, {}),
+  }));
+
+  const [selectedSceneIndex, setSelectedSceneIndex] = useState(0);
+  const [selectedAssetKey, setSelectedAssetKey] = useState<string | null>(() => {
+    const initial = normalizeProject(loadJsonStorage(STORAGE_KEYS.PROJECT, DEFAULT_PROJECT));
+    return Object.keys(initial.assets)[0] || null;
+  });
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('scene');
+  const [mobileTab, setMobileTab] = useState<MobileTab>('preview');
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0.65);
+
+  const [styleModalOpen, setStyleModalOpen] = useState(false);
+  const [projectModalOpen, setProjectModalOpen] = useState(false);
+  const [aiModalOpen, setAIModalOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    destructive?: boolean;
+    onConfirm: () => void;
+  } | null>(null);
+  const [toastError, setToastError] = useState('');
+
+  const [audioFileName, setAudioFileName] = useState('');
+  const audioElementRef = useRef<HTMLAudioElement | null>(null);
+  const audioObjectUrlRef = useRef<string | null>(null);
+  const audioBufferRef = useRef<ArrayBuffer | null>(null);
+
+  const [exportState, setExportState] = useState({
+    open: false,
+    progressPct: 0,
+    statusText: '',
+  });
+  const cancelExportRef = useRef(false);
+  const isExportingRef = useRef(false);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const svgCacheRef = useRef<Map<string, SvgCacheEntry>>(new Map());
+  const styleRef = useRef(styleConfig);
+  const projectRef = useRef(projectData);
+  const timeRef = useRef(currentTime);
+  const playingRef = useRef(isPlaying);
+  const rafRef = useRef<number | null>(null);
+  const lastTsRef = useRef<number | null>(null);
+
+  styleRef.current = styleConfig;
+  projectRef.current = projectData;
+  timeRef.current = currentTime;
+  playingRef.current = isPlaying;
+
+  const totalDuration = useMemo(() => getTotalDuration(projectData.scenes), [projectData.scenes]);
+  const assetKeys = useMemo(() => Object.keys(projectData.assets), [projectData.assets]);
+  const activeScene = projectData.scenes[selectedSceneIndex];
+
+  const drawNow = useCallback((t: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    renderFrameAtTime(canvas, styleRef.current, projectRef.current, svgCacheRef.current, t);
+  }, []);
+
+  // Persist changes locally
+  useEffect(() => {
+    saveJsonStorage(STORAGE_KEYS.STYLE, styleConfig);
+  }, [styleConfig]);
+
+  useEffect(() => {
+    saveJsonStorage(STORAGE_KEYS.PROJECT, projectData);
+  }, [projectData]);
+
+  useEffect(() => {
+    saveJsonStorage(STORAGE_KEYS.AI, aiSettings);
+  }, [aiSettings]);
+
+  // Sync SVG image cache & redraw
+  useEffect(() => {
+    syncSvgCache(svgCacheRef.current, projectData.assets, () => {
+      drawNow(timeRef.current);
+    });
+    drawNow(timeRef.current);
+  }, [projectData, styleConfig, drawNow]);
+
+  // Redraw when switching back to preview tab on mobile
+  useEffect(() => {
+    if (mobileTab === 'preview') {
+      drawNow(timeRef.current);
+    }
+  }, [mobileTab, drawNow]);
+
+  // Keep selectedSceneIndex within bounds
+  useEffect(() => {
+    if (selectedSceneIndex >= projectData.scenes.length) {
+      setSelectedSceneIndex(Math.max(0, projectData.scenes.length - 1));
+    }
+  }, [projectData.scenes.length, selectedSceneIndex]);
+
+  // Cleanup audio object URL and RAF on unmount
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      if (audioObjectUrlRef.current) URL.revokeObjectURL(audioObjectUrlRef.current);
+    };
+  }, []);
+
+  const pausePlayback = useCallback(() => {
+    playingRef.current = false;
+    setIsPlaying(false);
+    lastTsRef.current = null;
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (audioElementRef.current && !audioElementRef.current.paused) {
+      audioElementRef.current.pause();
+    }
+  }, []);
+
+  const seekTo = useCallback(
+    (timeSec: number) => {
+      const total = getTotalDuration(projectRef.current.scenes);
+      const nextTime = clamp(timeSec, 0, total);
+      timeRef.current = nextTime;
+      setCurrentTime(nextTime);
+      if (audioElementRef.current) {
+        audioElementRef.current.currentTime = Math.min(
+          nextTime,
+          Number.isFinite(audioElementRef.current.duration)
+            ? audioElementRef.current.duration
+            : nextTime,
+        );
+      }
+      drawNow(nextTime);
+    },
+    [drawNow],
+  );
+
+  const tick = useCallback(
+    (now: number) => {
+      if (!playingRef.current) return;
+      if (lastTsRef.current === null) lastTsRef.current = now;
+      const dt = (now - lastTsRef.current) / 1000;
+      lastTsRef.current = now;
+
+      const total = getTotalDuration(projectRef.current.scenes);
+      const audio = audioElementRef.current;
+      let nextTime =
+        audio && !audio.paused && !audio.ended ? audio.currentTime : timeRef.current + dt;
+
+      if (nextTime >= total) {
+        pausePlayback();
+        seekTo(0);
+        return;
+      }
+
+      timeRef.current = nextTime;
+      setCurrentTime(nextTime);
+      drawNow(nextTime);
+
+      const info = getSceneAtTime(projectRef.current.scenes, nextTime);
+      if (info) {
+        setSelectedSceneIndex((prev) => (prev === info.index ? prev : info.index));
+      }
+
+      rafRef.current = requestAnimationFrame(tick);
+    },
+    [drawNow, pausePlayback, seekTo],
+  );
+
+  const startPlayback = useCallback(() => {
+    if (projectRef.current.scenes.length === 0) return;
+    if (timeRef.current >= getTotalDuration(projectRef.current.scenes)) {
+      seekTo(0);
+    }
+    playingRef.current = true;
+    setIsPlaying(true);
+    lastTsRef.current = null;
+    const audio = audioElementRef.current;
+    if (audio) {
+      audio.currentTime = Math.min(
+        timeRef.current,
+        Number.isFinite(audio.duration) ? audio.duration : timeRef.current,
+      );
+      audio.play().catch(() => {});
+    }
+    rafRef.current = requestAnimationFrame(tick);
+  }, [seekTo, tick]);
+
+  const togglePlayPause = useCallback(() => {
+    if (playingRef.current) pausePlayback();
+    else startPlayback();
+  }, [pausePlayback, startPlayback]);
+
+  // Spacebar play/pause shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (document.activeElement?.tagName || '').toUpperCase();
+      if (e.code === 'Space' && !['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(tag)) {
+        e.preventDefault();
+        togglePlayPause();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [togglePlayPause]);
+
+  const loadNormalizedProject = useCallback(
+    (rawObj: unknown) => {
+      pausePlayback();
+      const normalized = normalizeProject(rawObj);
+      projectRef.current = normalized;
+      setProjectData(normalized);
+      setSelectedSceneIndex(0);
+      setSelectedAssetKey(Object.keys(normalized.assets)[0] || null);
+      const start = normalized.scenes.length > 0 ? Math.min(0.65, normalized.scenes[0].duration_sec) : 0;
+      timeRef.current = start;
+      setCurrentTime(start);
+      syncSvgCache(svgCacheRef.current, normalized.assets, () => drawNow(timeRef.current));
+      drawNow(start);
+    },
+    [drawNow, pausePlayback],
+  );
+
+  const handleSelectScene = useCallback(
+    (idx: number) => {
+      setSelectedSceneIndex(idx);
+      const start = getSceneStartTime(projectRef.current.scenes, idx);
+      const previewOffset = playingRef.current ? 0 : 0.65;
+      const targetDur = projectRef.current.scenes[idx]?.duration_sec ?? 0.65;
+      seekTo(start + Math.min(previewOffset, targetDur * 0.5));
+    },
+    [seekTo],
+  );
+
+  const handleAddScene = useCallback(() => {
+    const firstAsset = Object.keys(projectRef.current.assets)[0] || '';
+    const newScene: SceneItem = {
+      id: `sc_${Date.now()}`,
+      template: 'title_hook',
+      heading: 'New Scene Heading',
+      subtext: 'Supporting subtitle text',
+      narration: 'Add your voiceover narration line here.',
+      duration_sec: 4.5,
+      placements: firstAsset
+        ? [{ asset_id: firstAsset, x: 0.5, y: 0.56, scale: 1.2, animation: 'zoom_in', label: '' }]
+        : [],
+      left_title: 'Before',
+      left_text: 'Old manual process',
+      right_title: 'After',
+      right_text: 'Automated results',
+      steps: [
+        { title: 'Step 1', detail: 'Start here' },
+        { title: 'Step 2', detail: 'Continue here' },
+      ],
+      metric_value: 90,
+      metric_prefix: '',
+      metric_suffix: '%',
+      metric_label: 'Impact Metric',
+    };
+
+    const nextScenes = [...projectRef.current.scenes, newScene];
+    const nextProject = { ...projectRef.current, scenes: nextScenes };
+    projectRef.current = nextProject;
+    setProjectData(nextProject);
+    const newIdx = nextScenes.length - 1;
+    setSelectedSceneIndex(newIdx);
+    seekTo(getSceneStartTime(nextScenes, newIdx) + 0.65);
+  }, [seekTo]);
+
+  const handleMoveScene = useCallback(
+    (idx: number, direction: 'up' | 'down') => {
+      const scenes = [...projectRef.current.scenes];
+      const target = direction === 'up' ? idx - 1 : idx + 1;
+      if (target < 0 || target >= scenes.length) return;
+      [scenes[target], scenes[idx]] = [scenes[idx], scenes[target]];
+      const next = { ...projectRef.current, scenes };
+      projectRef.current = next;
+      setProjectData(next);
+      setSelectedSceneIndex(target);
+      seekTo(getSceneStartTime(scenes, target) + 0.65);
+    },
+    [seekTo],
+  );
+
+  const handleDuplicateScene = useCallback(
+    (idx: number) => {
+      const scenes = [...projectRef.current.scenes];
+      const clone: SceneItem = {
+        ...structuredClone(scenes[idx]),
+        id: `sc_${Date.now()}`,
+        heading: `${scenes[idx].heading} (Copy)`,
+      };
+      scenes.splice(idx + 1, 0, clone);
+      const next = { ...projectRef.current, scenes };
+      projectRef.current = next;
+      setProjectData(next);
+      setSelectedSceneIndex(idx + 1);
+      seekTo(getSceneStartTime(scenes, idx + 1) + 0.65);
+    },
+    [seekTo],
+  );
+
+  const handleDeleteScene = useCallback(
+    (idx: number) => {
+      const scenes = projectRef.current.scenes.filter((_, i) => i !== idx);
+      const next = { ...projectRef.current, scenes };
+      projectRef.current = next;
+      setProjectData(next);
+      const nextIdx = Math.max(0, Math.min(idx, scenes.length - 1));
+      setSelectedSceneIndex(nextIdx);
+      if (scenes.length > 0) {
+        seekTo(getSceneStartTime(scenes, nextIdx) + 0.65);
+      } else {
+        seekTo(0);
+      }
+    },
+    [seekTo],
+  );
+
+  const handleUpdateScene = useCallback(
+    (patch: Partial<SceneItem>) => {
+      setProjectData((prev) => {
+        const scenes = prev.scenes.map((sc, i) =>
+          i === selectedSceneIndex ? { ...sc, ...patch } : sc,
+        );
+        const next = { ...prev, scenes };
+        projectRef.current = next;
+        return next;
+      });
+    },
+    [selectedSceneIndex],
+  );
+
+  const handleCreateAsset = useCallback((id: string) => {
+    setProjectData((prev) => {
+      const nextAssets = {
+        ...prev.assets,
+        [id]:
+          prev.assets[id] ||
+          '<circle cx="100" cy="100" r="70" fill="#6366f1"/><circle cx="100" cy="100" r="32" fill="#f59e0b"/>',
+      };
+      const next = { ...prev, assets: nextAssets };
+      projectRef.current = next;
+      return next;
+    });
+    setSelectedAssetKey(id);
+  }, []);
+
+  const handleUpdateAsset = useCallback((key: string, svg: string) => {
+    setProjectData((prev) => {
+      const next = { ...prev, assets: { ...prev.assets, [key]: svg } };
+      projectRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const handleRequestDeleteAsset = useCallback((key: string) => {
+    setConfirmState({
+      title: 'Delete SVG Asset',
+      message: `Remove "${key}" from the asset library? Any scenes referencing it will show a placeholder.`,
+      confirmLabel: 'Delete Asset',
+      destructive: true,
+      onConfirm: () => {
+        setProjectData((prev) => {
+          const nextAssets = { ...prev.assets };
+          delete nextAssets[key];
+          const next = { ...prev, assets: nextAssets };
+          projectRef.current = next;
+          setSelectedAssetKey(Object.keys(nextAssets)[0] || null);
+          return next;
+        });
+        setConfirmState(null);
+      },
+    });
+  }, []);
+
+  const handleNewProjectKeepStyle = useCallback(() => {
+    setConfirmState({
+      title: 'Start New Project',
+      message: 'Clear current scenes and assets while keeping your locked Style JSON?',
+      confirmLabel: 'Create Blank Project',
+      onConfirm: () => {
+        const pal = styleRef.current.palette;
+        loadNormalizedProject({
+          title: 'New Explainer Project',
+          assets: {
+            hero_circle: `<circle cx="100" cy="100" r="76" fill="${pal.primary}" stroke="${pal.text_primary}" stroke-width="5"/><polygon points="100,48 118,86 160,92 128,120 136,162 100,142 64,162 72,120 40,92 82,86" fill="${pal.secondary}"/>`,
+          },
+          scenes: [
+            {
+              id: `sc_${Date.now()}`,
+              template: 'title_hook',
+              heading: 'Your Hook Title Here',
+              subtext: 'Edit heading, narration, and SVGs in the inspector',
+              narration: 'Start writing your story here and watch captions sync automatically.',
+              duration_sec: 5,
+              placements: [
+                {
+                  asset_id: 'hero_circle',
+                  x: 0.5,
+                  y: 0.56,
+                  scale: 1.3,
+                  animation: 'zoom_in',
+                  label: '',
+                },
+              ],
+            },
+          ],
+        });
+        setConfirmState(null);
+      },
+    });
+  }, [loadNormalizedProject]);
+
+  const handleUploadAudio = useCallback(
+    async (file: File) => {
+      pausePlayback();
+      if (audioObjectUrlRef.current) URL.revokeObjectURL(audioObjectUrlRef.current);
+      const buffer = await file.arrayBuffer();
+      const url = URL.createObjectURL(file);
+      audioBufferRef.current = buffer;
+      audioObjectUrlRef.current = url;
+      const audio = new Audio(url);
+      audio.preload = 'auto';
+      audioElementRef.current = audio;
+      setAudioFileName(file.name);
+    },
+    [pausePlayback],
+  );
+
+  const handleClearAudio = useCallback(() => {
+    pausePlayback();
+    if (audioObjectUrlRef.current) URL.revokeObjectURL(audioObjectUrlRef.current);
+    audioElementRef.current = null;
+    audioObjectUrlRef.current = null;
+    audioBufferRef.current = null;
+    setAudioFileName('');
+  }, [pausePlayback]);
+
+  const handleExportWebm = useCallback(async () => {
+    const canvas = canvasRef.current;
+    if (!canvas || isExportingRef.current || projectRef.current.scenes.length === 0) return;
+    if (typeof MediaRecorder === 'undefined' || typeof canvas.captureStream !== 'function') {
+      setToastError('Your browser does not support local WebM canvas recording.');
+      return;
+    }
+
+    pausePlayback();
+    isExportingRef.current = true;
+    cancelExportRef.current = false;
+    setExportState({ open: true, progressPct: 0, statusText: 'Preparing canvas stream...' });
+
+    const fps = Number(styleRef.current.fps) || 30;
+    const total = getTotalDuration(projectRef.current.scenes);
+    const totalFrames = Math.ceil(total * fps);
+
+    let exportAudioCtx: AudioContext | null = null;
+    let audioSource: AudioBufferSourceNode | null = null;
+    let mediaStream: MediaStream | null = null;
+    let recorder: MediaRecorder | null = null;
+
+    try {
+      const canvasStream = canvas.captureStream(fps);
+      const tracks = [...canvasStream.getVideoTracks()];
+
+      if (audioBufferRef.current) {
+        setExportState({ open: true, progressPct: 0, statusText: 'Decoding audio track...' });
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        exportAudioCtx = new AudioCtx();
+        const decodedBuffer = await exportAudioCtx.decodeAudioData(audioBufferRef.current.slice(0));
+        const dest = exportAudioCtx.createMediaStreamDestination();
+        audioSource = exportAudioCtx.createBufferSource();
+        audioSource.buffer = decodedBuffer;
+        audioSource.connect(dest);
+        tracks.push(...dest.stream.getAudioTracks());
+      }
+
+      mediaStream = new MediaStream(tracks);
+      const mimeCandidates = [
+        'video/webm;codecs=vp9,opus',
+        'video/webm;codecs=vp8,opus',
+        'video/webm;codecs=vp9',
+        'video/webm',
+      ];
+      const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      recorder = mimeType
+        ? new MediaRecorder(mediaStream, { mimeType, videoBitsPerSecond: 6_000_000 })
+        : new MediaRecorder(mediaStream);
+
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      const recordingStopped = new Promise<void>((resolve) => {
+        if (recorder) recorder.onstop = () => resolve();
+        else resolve();
+      });
+
+      recorder.start(250);
+      if (audioSource) audioSource.start(0);
+
+      const frameDurationMs = 1000 / fps;
+      const startWallMs = performance.now();
+
+      for (let frame = 0; frame <= totalFrames; frame++) {
+        if (cancelExportRef.current) break;
+        const simTime = Math.min(frame / fps, total);
+        drawNow(simTime);
+        const pct = Math.round((frame / totalFrames) * 100);
+        setExportState({
+          open: true,
+          progressPct: pct,
+          statusText: `Recording frame ${frame} / ${totalFrames} (${pct}%)`,
+        });
+        const targetWallMs = startWallMs + (frame + 1) * frameDurationMs;
+        const waitMs = targetWallMs - performance.now();
+        await new Promise((r) => setTimeout(r, waitMs > 1 ? waitMs : 0));
+      }
+
+      if (audioSource) {
+        try {
+          audioSource.stop();
+        } catch {
+          // Ignore already-stopped source
+        }
+      }
+      if (recorder.state !== 'inactive') recorder.stop();
+      await recordingStopped;
+
+      if (!cancelExportRef.current && chunks.length > 0) {
+        const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const safeTitle = (projectRef.current.title || 'explainer-video')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-');
+        a.download = `${safeTitle}.webm`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+      }
+    } catch (err) {
+      setToastError(`Video export failed: ${(err as Error).message}`);
+    } finally {
+      if (mediaStream) mediaStream.getTracks().forEach((t) => t.stop());
+      if (exportAudioCtx) exportAudioCtx.close().catch(() => {});
+      setExportState({ open: false, progressPct: 0, statusText: '' });
+      isExportingRef.current = false;
+      drawNow(timeRef.current);
+    }
+  }, [drawNow, pausePlayback]);
+
+  return (
+    <div className="h-[100dvh] w-screen overflow-hidden flex flex-col bg-slate-950 text-slate-100 select-none">
+      {/* Top Bar */}
+      <header className="h-12 lg:h-14 shrink-0 bg-slate-900 border-b border-slate-800 px-3 lg:px-4 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+          <div className="w-7 h-7 lg:w-8 lg:h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-amber-500 flex items-center justify-center font-extrabold text-slate-950 text-xs lg:text-sm shrink-0">
+            VF
+          </div>
+          <h1 className="text-sm lg:text-base font-bold text-white whitespace-nowrap">
+            VectorFlow Studio
+          </h1>
+        </div>
+
+        {/* Desktop Secondary Controls */}
+        <div className="hidden lg:flex items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setStyleModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition whitespace-nowrap shrink-0"
+          >
+            <Palette className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+            <span>Style JSON</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setProjectModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition whitespace-nowrap shrink-0"
+          >
+            <FileJson className="w-3.5 h-3.5 text-indigo-400" aria-hidden="true" />
+            <span>Project JSON</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleNewProjectKeepStyle}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-emerald-300 transition whitespace-nowrap shrink-0"
+          >
+            <FolderPlus className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>New Project</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setAIModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition whitespace-nowrap shrink-0"
+          >
+            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>AI Generator</span>
+          </button>
+        </div>
+
+        {/* Right Actions */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="hidden lg:flex items-center gap-1.5">
+            <label className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition whitespace-nowrap">
+              <Music className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-hidden="true" />
+              <span className="max-w-[96px] truncate">{audioFileName || 'Audio'}</span>
+              <input
+                type="file"
+                accept="audio/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handleUploadAudio(file);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            {audioFileName && (
+              <button
+                type="button"
+                onClick={handleClearAudio}
+                aria-label="Remove uploaded audio"
+                className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/60 border border-slate-700 text-rose-300 transition"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => downloadJsonFile('explainer-video-skill.json', styleConfig)}
+              aria-label="Download Style JSON"
+              title="Download Style JSON"
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-300 transition whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Style</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => downloadJsonFile('project-scenes.json', projectData)}
+              aria-label="Download Project JSON"
+              title="Download Project JSON"
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-300 transition whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Project</span>
+            </button>
+            <PWAInstallButton compact />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleExportWebm()}
+            disabled={projectData.scenes.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] lg:min-h-0 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-semibold text-white transition whitespace-nowrap shrink-0"
+          >
+            <Film className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">Export .webm</span>
+            <span className="sm:hidden">Export</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="Open studio tools menu"
+            className="lg:hidden min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700 transition"
+          >
+            <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+      </header>
+
+      {toastError && (
+        <div
+          role="alert"
+          className="shrink-0 bg-rose-950/90 border-b border-rose-800 px-4 py-2 flex items-center justify-between gap-2 text-xs text-rose-200"
+        >
+          <span>{toastError}</span>
+          <button
+            type="button"
+            onClick={() => setToastError('')}
+            aria-label="Dismiss error message"
+            className="p-1 rounded hover:bg-rose-900/60"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* Main Workspace */}
+      <main className="flex-1 min-h-0 flex overflow-hidden pb-16 lg:pb-0">
+        {/* LEFT PANEL: Scene List (Desktop always, Mobile when scenes tab active) */}
+        <aside
+          className={`${
+            mobileTab === 'scenes' ? 'flex w-full' : 'hidden'
+          } lg:flex lg:w-72 shrink-0 bg-slate-900/70 lg:border-r border-slate-800 flex-col min-h-0`}
+        >
+          <SceneListPanel
+            scenes={projectData.scenes}
+            selectedSceneIndex={selectedSceneIndex}
+            onSelectScene={(idx) => {
+              handleSelectScene(idx);
+              if (mobileTab === 'scenes') setMobileTab('preview');
+            }}
+            onAddScene={handleAddScene}
+            onMoveScene={handleMoveScene}
+            onDuplicateScene={handleDuplicateScene}
+            onDeleteScene={handleDeleteScene}
+          />
+        </aside>
+
+        {/* CENTER STAGE: Live 9:16 Canvas & Transport */}
+        <section
+          className={`${
+            mobileTab === 'preview' ? 'flex' : 'hidden'
+          } lg:flex flex-1 min-w-0 min-h-0 bg-slate-950 flex-col`}
+        >
+          <div className="flex-1 min-h-0 w-full flex items-center justify-center p-3 lg:p-5 overflow-hidden">
+            <canvas
+              ref={canvasRef}
+              width={styleConfig.width}
+              height={styleConfig.height}
+              data-testid="preview-canvas"
+              data-playing={isPlaying ? 'true' : 'false'}
+              data-scene-index={selectedSceneIndex}
+              aria-label={`Live 9:16 video preview showing scene ${selectedSceneIndex + 1}`}
+              className="max-h-full max-w-full aspect-[9/16] rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl shadow-black/70"
+            />
+          </div>
+
+          {/* Transport Bar */}
+          <div className="shrink-0 bg-slate-900/90 border-t border-slate-800 px-3 lg:px-4 py-2.5 lg:py-3">
+            <div className="flex items-center gap-2.5 lg:gap-3">
+              <button
+                type="button"
+                onClick={togglePlayPause}
+                aria-label={isPlaying ? 'Pause preview' : 'Play preview'}
+                className="w-11 h-11 lg:w-9 lg:h-9 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center shrink-0 transition"
+              >
+                {isPlaying ? (
+                  <Pause className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Play className="w-4 h-4 ml-0.5" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  pausePlayback();
+                  seekTo(0);
+                }}
+                aria-label="Reset playhead to start"
+                className="w-11 h-11 lg:w-9 lg:h-9 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center justify-center shrink-0 transition"
+              >
+                <SkipBack className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                <input
+                  type="range"
+                  aria-label="Timeline scrubber"
+                  min={0}
+                  max={Math.max(0.1, totalDuration)}
+                  step={0.033}
+                  value={clamp(currentTime, 0, totalDuration)}
+                  onChange={(e) => {
+                    pausePlayback();
+                    seekTo(Number(e.target.value));
+                  }}
+                  className="w-full accent-indigo-500 cursor-pointer h-2 bg-slate-800 rounded-lg"
+                />
+                <div className="w-full h-1.5 flex rounded-full overflow-hidden gap-0.5 bg-slate-800/50">
+                  {projectData.scenes.map((sc, idx) => {
+                    const pct = (Math.max(0.5, sc.duration_sec) / (totalDuration || 1)) * 100;
+                    return (
+                      <button
+                        key={sc.id}
+                        type="button"
+                        aria-label={`Jump to scene ${idx + 1}: ${sc.heading}`}
+                        title={`${idx + 1}. ${sc.heading} (${sc.duration_sec}s)`}
+                        style={{ width: `${pct}%` }}
+                        onClick={() => handleSelectScene(idx)}
+                        className={`${SEGMENT_COLORS[idx % SEGMENT_COLORS.length]} h-full transition ${
+                          idx === selectedSceneIndex ? 'opacity-100' : 'opacity-65 hover:opacity-100'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div
+                data-testid="time-readout"
+                className="text-[11px] lg:text-xs font-mono text-slate-200 tabular-nums shrink-0 bg-slate-950 border border-slate-800 px-2 lg:px-2.5 py-1.5 rounded-lg"
+              >
+                <span>{formatTime(currentTime)}</span>
+                <span className="text-slate-600 mx-0.5">/</span>
+                <span className="text-slate-400">{formatTime(totalDuration)}</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* RIGHT INSPECTOR: Scene Properties & SVG Assets (Desktop tabbed, Mobile separate tabs) */}
+        <aside
+          className={`${
+            mobileTab === 'inspect' || mobileTab === 'assets' ? 'flex w-full' : 'hidden'
+          } lg:flex lg:w-80 xl:w-96 shrink-0 bg-slate-900/70 lg:border-l border-slate-800 flex-col min-h-0`}
+        >
+          {/* Desktop Inspector Tabs */}
+          <div className="hidden lg:flex border-b border-slate-800 bg-slate-900 shrink-0" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inspectorTab === 'scene'}
+              onClick={() => setInspectorTab('scene')}
+              className={`flex-1 py-2.5 text-xs font-semibold border-b-2 transition ${
+                inspectorTab === 'scene'
+                  ? 'border-indigo-500 text-indigo-300'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Scene Inspector
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inspectorTab === 'assets'}
+              onClick={() => setInspectorTab('assets')}
+              className={`flex-1 py-2.5 text-xs font-semibold border-b-2 transition ${
+                inspectorTab === 'assets'
+                  ? 'border-indigo-500 text-indigo-300'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              SVG Assets
+            </button>
+          </div>
+
+          {/* Mobile Section Heading */}
+          <div className="lg:hidden px-4 py-3 border-b border-slate-800 bg-slate-900 shrink-0">
+            <h2 className="text-sm font-semibold text-white">
+              {mobileTab === 'assets' ? 'SVG Assets' : 'Scene Inspector'}
+            </h2>
+          </div>
+
+          <div className="flex-1 overflow-y-auto studio-scroll">
+            <div
+              className={
+                mobileTab === 'assets'
+                  ? 'hidden'
+                  : mobileTab === 'inspect'
+                    ? 'block'
+                    : inspectorTab === 'scene'
+                      ? 'block'
+                      : 'hidden'
+              }
+            >
+              <SceneInspectorPanel
+                scene={activeScene}
+                sceneIndex={selectedSceneIndex}
+                assetKeys={assetKeys}
+                onUpdateScene={handleUpdateScene}
+              />
+            </div>
+
+            <div
+              className={
+                mobileTab === 'assets'
+                  ? 'block'
+                  : mobileTab === 'inspect'
+                    ? 'hidden'
+                    : inspectorTab === 'assets'
+                      ? 'block'
+                      : 'hidden'
+              }
+            >
+              <AssetsInspectorPanel
+                assets={projectData.assets}
+                selectedAssetKey={selectedAssetKey}
+                onSelectAsset={setSelectedAssetKey}
+                onCreateAsset={handleCreateAsset}
+                onUpdateAsset={handleUpdateAsset}
+                onRequestDeleteAsset={handleRequestDeleteAsset}
+              />
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      {/* Mobile Bottom Tab Navigation */}
+      <nav
+        aria-label="Mobile studio workspace navigation"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-16 pb-safe bg-slate-900/95 backdrop-blur-md border-t border-slate-800 grid grid-cols-4"
+      >
+        {(
+          [
+            { id: 'preview', label: 'Preview', Icon: Play },
+            { id: 'scenes', label: 'Scenes', Icon: Layers },
+            { id: 'inspect', label: 'Inspect', Icon: SlidersHorizontal },
+            { id: 'assets', label: 'Assets', Icon: Shapes },
+          ] as const
+        ).map(({ id, label, Icon }) => {
+          const active = mobileTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              aria-current={active ? 'page' : undefined}
+              onClick={() => setMobileTab(id)}
+              className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition ${
+                active ? 'text-indigo-400' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Icon className="w-5 h-5" aria-hidden="true" />
+              <span className="text-[11px] font-medium leading-none">{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Modals & Overlays */}
+      <StyleJsonModal
+        open={styleModalOpen}
+        styleConfig={styleConfig}
+        onClose={() => setStyleModalOpen(false)}
+        onApply={(next) => setStyleConfig(next)}
+      />
+
+      <ProjectJsonModal
+        open={projectModalOpen}
+        projectData={projectData}
+        onClose={() => setProjectModalOpen(false)}
+        onApply={loadNormalizedProject}
+      />
+
+      <AIGeneratorModal
+        open={aiModalOpen}
+        styleConfig={styleConfig}
+        aiSettings={aiSettings}
+        onUpdateSettings={(patch) => setAISettings((prev) => ({ ...prev, ...patch }))}
+        onLoadProject={loadNormalizedProject}
+        onClose={() => setAIModalOpen(false)}
+      />
+
+      <MobileMenuSheet
+        open={mobileMenuOpen}
+        audioFileName={audioFileName}
+        aiProvider={aiSettings.provider}
+        onClose={() => setMobileMenuOpen(false)}
+        onOpenStyle={() => setStyleModalOpen(true)}
+        onOpenProject={() => setProjectModalOpen(true)}
+        onNewProject={handleNewProjectKeepStyle}
+        onOpenAI={() => setAIModalOpen(true)}
+        onUploadAudio={(file) => void handleUploadAudio(file)}
+        onClearAudio={handleClearAudio}
+        onDownloadStyle={() => downloadJsonFile('explainer-video-skill.json', styleConfig)}
+        onDownloadProject={() => downloadJsonFile('project-scenes.json', projectData)}
+      />
+
+      <ConfirmModal
+        open={confirmState !== null}
+        title={confirmState?.title || ''}
+        message={confirmState?.message || ''}
+        confirmLabel={confirmState?.confirmLabel || 'Confirm'}
+        destructive={confirmState?.destructive}
+        onConfirm={() => confirmState?.onConfirm()}
+        onCancel={() => setConfirmState(null)}
+      />
+
+      <ExportOverlay
+        open={exportState.open}
+        progressPct={exportState.progressPct}
+        statusText={exportState.statusText}
+        onCancel={() => {
+          cancelExportRef.current = true;
+        }}
+      />
+
+      <OfflineIndicator />
+    </div>
+  );
+}
