@@ -14,10 +14,23 @@ import {
   SkipBack,
   SlidersHorizontal,
   Sparkles,
+  Volume2,
   X,
 } from 'lucide-react';
-import type { AISettings, ProjectData, SceneItem, StyleConfig } from './types/studio';
-import { DEFAULT_AI_SETTINGS, DEFAULT_PROJECT, DEFAULT_STYLE, STORAGE_KEYS } from './utils/defaults';
+import type {
+  AISettings,
+  ProjectData,
+  SceneItem,
+  StyleConfig,
+  VoiceoverSettings,
+} from './types/studio';
+import {
+  DEFAULT_AI_SETTINGS,
+  DEFAULT_PROJECT,
+  DEFAULT_STYLE,
+  DEFAULT_VOICEOVER_SETTINGS,
+  STORAGE_KEYS,
+} from './utils/defaults';
 import {
   clamp,
   downloadJsonFile,
@@ -27,6 +40,7 @@ import {
   getSceneStartTime,
   getTotalDuration,
   loadJsonStorage,
+  matchScenesToAudioDuration,
   normalizeProject,
   normalizeStyle,
   saveJsonStorage,
@@ -34,6 +48,7 @@ import {
 import { renderFrameAtTime, syncSvgCache, type SvgCacheEntry } from './utils/canvasRenderer';
 import { SceneListPanel } from './components/SceneListPanel';
 import { SceneInspectorPanel } from './components/SceneInspectorPanel';
+import { VoiceoverPanel } from './components/VoiceoverPanel';
 import { AssetsInspectorPanel } from './components/AssetsInspectorPanel';
 import {
   AIGeneratorModal,
@@ -46,8 +61,8 @@ import {
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
-type MobileTab = 'preview' | 'scenes' | 'inspect' | 'assets';
-type InspectorTab = 'scene' | 'assets';
+type MobileTab = 'preview' | 'scenes' | 'inspect' | 'voice' | 'assets';
+type InspectorTab = 'scene' | 'voice' | 'assets';
 
 const SEGMENT_COLORS = [
   'bg-indigo-500/80',
@@ -67,6 +82,10 @@ export default function App() {
   const [aiSettings, setAISettings] = useState<AISettings>(() => ({
     ...DEFAULT_AI_SETTINGS,
     ...loadJsonStorage<Partial<AISettings>>(STORAGE_KEYS.AI, {}),
+  }));
+  const [voiceoverSettings, setVoiceoverSettings] = useState<VoiceoverSettings>(() => ({
+    ...DEFAULT_VOICEOVER_SETTINGS,
+    ...loadJsonStorage<Partial<VoiceoverSettings>>(STORAGE_KEYS.VOICEOVER, {}),
   }));
 
   const [selectedSceneIndex, setSelectedSceneIndex] = useState(0);
@@ -94,9 +113,13 @@ export default function App() {
   const [toastError, setToastError] = useState('');
 
   const [audioFileName, setAudioFileName] = useState('');
+  const [audioDurationSec, setAudioDurationSec] = useState(0);
   const audioElementRef = useRef<HTMLAudioElement | null>(null);
   const audioObjectUrlRef = useRef<string | null>(null);
   const audioBufferRef = useRef<ArrayBuffer | null>(null);
+  const audioMimeRef = useRef<string>('audio/mpeg');
+  const voiceoverRef = useRef<VoiceoverSettings>(voiceoverSettings);
+  const lastSpokenSceneIdxRef = useRef<number>(-1);
 
   const [exportState, setExportState] = useState({
     open: false,
@@ -119,6 +142,7 @@ export default function App() {
   projectRef.current = projectData;
   timeRef.current = currentTime;
   playingRef.current = isPlaying;
+  voiceoverRef.current = voiceoverSettings;
 
   const totalDuration = useMemo(() => getTotalDuration(projectData.scenes), [projectData.scenes]);
   const targetDurationSec = useMemo(
@@ -156,6 +180,10 @@ export default function App() {
     saveJsonStorage(STORAGE_KEYS.AI, aiSettings);
   }, [aiSettings]);
 
+  useEffect(() => {
+    saveJsonStorage(STORAGE_KEYS.VOICEOVER, voiceoverSettings);
+  }, [voiceoverSettings]);
+
   // Sync SVG image cache & redraw
   useEffect(() => {
     syncSvgCache(svgCacheRef.current, projectData.assets, () => {
@@ -178,12 +206,59 @@ export default function App() {
     }
   }, [projectData.scenes.length, selectedSceneIndex]);
 
-  // Cleanup audio object URL and RAF on unmount
+  // Cleanup audio object URL, speech synthesis, and RAF on unmount
   useEffect(() => {
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       if (audioObjectUrlRef.current) URL.revokeObjectURL(audioObjectUrlRef.current);
+      if (typeof window !== 'undefined' && window.speechSynthesis) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // Ignore teardown errors
+        }
+      }
     };
+  }, []);
+
+  const cancelBrowserSpeech = useCallback(() => {
+    lastSpokenSceneIdxRef.current = -1;
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore cancel errors
+      }
+    }
+  }, []);
+
+  const speakSceneIfEnabled = useCallback((sceneIdx: number) => {
+    if (audioElementRef.current) return; // Loaded audio file takes priority
+    const vo = voiceoverRef.current;
+    if (vo.provider !== 'browser' || !vo.speakDuringPlay) return;
+    if (typeof window === 'undefined' || !window.speechSynthesis) return;
+    if (lastSpokenSceneIdxRef.current === sceneIdx) return;
+
+    const scene = projectRef.current.scenes[sceneIdx];
+    const text = String(scene?.narration || '').trim();
+    lastSpokenSceneIdxRef.current = sceneIdx;
+    try {
+      window.speechSynthesis.cancel();
+      if (!text) return;
+      const utt = new SpeechSynthesisUtterance(text);
+      utt.lang = vo.language === 'si' ? 'si-LK' : 'en-US';
+      utt.rate = clamp(vo.rate || 1, 0.5, 2);
+      utt.pitch = clamp(vo.pitch || 1, 0.5, 2);
+      if (vo.browserVoiceURI) {
+        const match = window.speechSynthesis
+          .getVoices()
+          .find((v) => v.voiceURI === vo.browserVoiceURI);
+        if (match) utt.voice = match;
+      }
+      window.speechSynthesis.speak(utt);
+    } catch {
+      // Ignore synthesis playback failures during timeline sync
+    }
   }, []);
 
   const pausePlayback = useCallback(() => {
@@ -197,7 +272,8 @@ export default function App() {
     if (audioElementRef.current && !audioElementRef.current.paused) {
       audioElementRef.current.pause();
     }
-  }, []);
+    cancelBrowserSpeech();
+  }, [cancelBrowserSpeech]);
 
   const seekTo = useCallback(
     (timeSec: number) => {
@@ -243,11 +319,12 @@ export default function App() {
       const info = getSceneAtTime(projectRef.current.scenes, nextTime);
       if (info) {
         setSelectedSceneIndex((prev) => (prev === info.index ? prev : info.index));
+        speakSceneIfEnabled(info.index);
       }
 
       rafRef.current = requestAnimationFrame(tick);
     },
-    [drawNow, pausePlayback, seekTo],
+    [drawNow, pausePlayback, seekTo, speakSceneIfEnabled],
   );
 
   const startPlayback = useCallback(() => {
@@ -258,6 +335,7 @@ export default function App() {
     playingRef.current = true;
     setIsPlaying(true);
     lastTsRef.current = null;
+    lastSpokenSceneIdxRef.current = -1;
     const audio = audioElementRef.current;
     if (audio) {
       audio.currentTime = Math.min(
@@ -265,9 +343,12 @@ export default function App() {
         Number.isFinite(audio.duration) ? audio.duration : timeRef.current,
       );
       audio.play().catch(() => {});
+    } else {
+      const info = getSceneAtTime(projectRef.current.scenes, timeRef.current);
+      if (info) speakSceneIfEnabled(info.index);
     }
     rafRef.current = requestAnimationFrame(tick);
-  }, [seekTo, tick]);
+  }, [seekTo, speakSceneIfEnabled, tick]);
 
   const togglePlayPause = useCallback(() => {
     if (playingRef.current) pausePlayback();
@@ -535,20 +616,59 @@ export default function App() {
     });
   }, [aiSettings.targetDurationSec, loadNormalizedProject]);
 
-  const handleUploadAudio = useCallback(
-    async (file: File) => {
+  const loadAudioFromBuffer = useCallback(
+    async (buffer: ArrayBuffer, fileName: string, mimeType: string) => {
       pausePlayback();
       if (audioObjectUrlRef.current) URL.revokeObjectURL(audioObjectUrlRef.current);
-      const buffer = await file.arrayBuffer();
-      const url = URL.createObjectURL(file);
+
+      const cleanMime = mimeType || 'audio/mpeg';
+      const blob = new Blob([buffer], { type: cleanMime });
+      const url = URL.createObjectURL(blob);
+
       audioBufferRef.current = buffer;
+      audioMimeRef.current = cleanMime;
       audioObjectUrlRef.current = url;
+
       const audio = new Audio(url);
       audio.preload = 'auto';
+      audio.addEventListener('loadedmetadata', () => {
+        if (Number.isFinite(audio.duration) && audio.duration > 0) {
+          setAudioDurationSec(Math.round(audio.duration * 10) / 10);
+        }
+      });
       audioElementRef.current = audio;
-      setAudioFileName(file.name);
+      setAudioFileName(fileName);
+      setAudioDurationSec(0);
+
+      // Decode duration immediately via Web Audio API as well for instant readout
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          try {
+            const decoded = await ctx.decodeAudioData(buffer.slice(0));
+            if (Number.isFinite(decoded.duration) && decoded.duration > 0) {
+              setAudioDurationSec(Math.round(decoded.duration * 10) / 10);
+            }
+          } finally {
+            ctx.close().catch(() => {});
+          }
+        }
+      } catch {
+        // Metadata event fallback handles formats Web Audio API rejects
+      }
     },
     [pausePlayback],
+  );
+
+  const handleUploadAudio = useCallback(
+    async (file: File) => {
+      const buffer = await file.arrayBuffer();
+      await loadAudioFromBuffer(buffer, file.name, file.type || 'audio/mpeg');
+    },
+    [loadAudioFromBuffer],
   );
 
   const handleClearAudio = useCallback(() => {
@@ -558,7 +678,34 @@ export default function App() {
     audioObjectUrlRef.current = null;
     audioBufferRef.current = null;
     setAudioFileName('');
+    setAudioDurationSec(0);
   }, [pausePlayback]);
+
+  const handleDownloadAudio = useCallback(() => {
+    if (!audioBufferRef.current || !audioFileName) return;
+    const blob = new Blob([audioBufferRef.current], { type: audioMimeRef.current || 'audio/mpeg' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = audioFileName;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }, [audioFileName]);
+
+  const handleMatchScenesToAudio = useCallback(() => {
+    if (audioDurationSec <= 0 || projectRef.current.scenes.length === 0) return;
+    const matched = matchScenesToAudioDuration(projectRef.current.scenes, audioDurationSec);
+    const roundedTarget = clamp(Math.round(audioDurationSec), 10, 600);
+    const nextProject = {
+      ...projectRef.current,
+      target_duration_sec: roundedTarget,
+      scenes: matched,
+    };
+    projectRef.current = nextProject;
+    setProjectData(nextProject);
+    setAISettings((prev) => ({ ...prev, targetDurationSec: roundedTarget }));
+    seekTo(clamp(timeRef.current, 0, getTotalDuration(matched)));
+  }, [audioDurationSec, seekTo]);
 
   const handleExportWebm = useCallback(async () => {
     const canvas = canvasRef.current;
@@ -733,7 +880,7 @@ export default function App() {
               <span className="max-w-[96px] truncate">{audioFileName || 'Audio'}</span>
               <input
                 type="file"
-                accept="audio/*"
+                accept=".mp3,.wav,.ogg,.m4a,audio/*"
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
@@ -966,10 +1113,12 @@ export default function App() {
           </div>
         </section>
 
-        {/* RIGHT INSPECTOR: Scene Properties & SVG Assets (Desktop tabbed, Mobile separate tabs) */}
+        {/* RIGHT INSPECTOR: Scene Properties, Voiceover & SVG Assets */}
         <aside
           className={`${
-            mobileTab === 'inspect' || mobileTab === 'assets' ? 'flex w-full' : 'hidden'
+            mobileTab === 'inspect' || mobileTab === 'voice' || mobileTab === 'assets'
+              ? 'flex w-full'
+              : 'hidden'
           } lg:flex lg:w-80 xl:w-96 shrink-0 bg-slate-900/70 lg:border-l border-slate-800 flex-col min-h-0`}
         >
           {/* Desktop Inspector Tabs */}
@@ -990,6 +1139,19 @@ export default function App() {
             <button
               type="button"
               role="tab"
+              aria-selected={inspectorTab === 'voice'}
+              onClick={() => setInspectorTab('voice')}
+              className={`flex-1 py-2.5 text-xs font-semibold border-b-2 transition ${
+                inspectorTab === 'voice'
+                  ? 'border-indigo-500 text-indigo-300'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Voiceover
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={inspectorTab === 'assets'}
               onClick={() => setInspectorTab('assets')}
               className={`flex-1 py-2.5 text-xs font-semibold border-b-2 transition ${
@@ -1005,14 +1167,18 @@ export default function App() {
           {/* Mobile Section Heading */}
           <div className="lg:hidden px-4 py-3 border-b border-slate-800 bg-slate-900 shrink-0">
             <h2 className="text-sm font-semibold text-white">
-              {mobileTab === 'assets' ? 'SVG Assets' : 'Scene Inspector'}
+              {mobileTab === 'assets'
+                ? 'SVG Assets'
+                : mobileTab === 'voice'
+                  ? 'Voiceover & Audio Sync'
+                  : 'Scene Inspector'}
             </h2>
           </div>
 
           <div className="flex-1 overflow-y-auto studio-scroll">
             <div
               className={
-                mobileTab === 'assets'
+                mobileTab === 'assets' || mobileTab === 'voice'
                   ? 'hidden'
                   : mobileTab === 'inspect'
                     ? 'block'
@@ -1031,9 +1197,40 @@ export default function App() {
 
             <div
               className={
+                mobileTab === 'voice'
+                  ? 'block'
+                  : mobileTab === 'inspect' || mobileTab === 'assets'
+                    ? 'hidden'
+                    : inspectorTab === 'voice'
+                      ? 'block'
+                      : 'hidden'
+              }
+            >
+              <VoiceoverPanel
+                scenes={projectData.scenes}
+                activeScene={activeScene}
+                selectedSceneIndex={selectedSceneIndex}
+                voiceoverSettings={voiceoverSettings}
+                aiSettings={aiSettings}
+                audioFileName={audioFileName}
+                audioDurationSec={audioDurationSec}
+                onUpdateSettings={(patch) =>
+                  setVoiceoverSettings((prev) => ({ ...prev, ...patch }))
+                }
+                onUploadAudio={(file) => void handleUploadAudio(file)}
+                onLoadGeneratedAudio={loadAudioFromBuffer}
+                onClearAudio={handleClearAudio}
+                onDownloadAudio={handleDownloadAudio}
+                onMatchScenesToAudio={handleMatchScenesToAudio}
+                onOpenAISettings={() => setAIModalOpen(true)}
+              />
+            </div>
+
+            <div
+              className={
                 mobileTab === 'assets'
                   ? 'block'
-                  : mobileTab === 'inspect'
+                  : mobileTab === 'inspect' || mobileTab === 'voice'
                     ? 'hidden'
                     : inspectorTab === 'assets'
                       ? 'block'
@@ -1056,13 +1253,14 @@ export default function App() {
       {/* Mobile Bottom Tab Navigation */}
       <nav
         aria-label="Mobile studio workspace navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-16 pb-safe bg-slate-900/95 backdrop-blur-md border-t border-slate-800 grid grid-cols-4"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-16 pb-safe bg-slate-900/95 backdrop-blur-md border-t border-slate-800 grid grid-cols-5"
       >
         {(
           [
             { id: 'preview', label: 'Preview', Icon: Play },
             { id: 'scenes', label: 'Scenes', Icon: Layers },
             { id: 'inspect', label: 'Inspect', Icon: SlidersHorizontal },
+            { id: 'voice', label: 'Voice', Icon: Volume2 },
             { id: 'assets', label: 'Assets', Icon: Shapes },
           ] as const
         ).map(({ id, label, Icon }) => {
@@ -1103,6 +1301,7 @@ export default function App() {
         open={aiModalOpen}
         styleConfig={styleConfig}
         aiSettings={aiSettings}
+        voiceoverSettings={voiceoverSettings}
         onUpdateSettings={(patch) => {
           setAISettings((prev) => ({ ...prev, ...patch }));
           if (patch.targetDurationSec !== undefined) {
@@ -1113,6 +1312,9 @@ export default function App() {
             });
           }
         }}
+        onUpdateVoiceoverSettings={(patch) =>
+          setVoiceoverSettings((prev) => ({ ...prev, ...patch }))
+        }
         onLoadProject={loadNormalizedProject}
         onClose={() => setAIModalOpen(false)}
       />

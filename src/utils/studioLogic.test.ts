@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildFullScriptText,
   buildStrictAIPrompt,
   clamp,
   classifyAssetCategory,
@@ -10,7 +11,9 @@ import {
   containsSinhala,
   easeOutCubic,
   easeOutExpo,
+  extractAudioFromGeminiResponse,
   extractJsonFromAIResponse,
+  filterVoicesByLanguage,
   fitScenesToTargetDuration,
   formatTime,
   getEffectiveFontFamily,
@@ -18,9 +21,11 @@ import {
   getSceneAtTime,
   getSceneStartTime,
   getTotalDuration,
+  matchScenesToAudioDuration,
   normalizeProject,
   normalizeSvgMarkup,
   parseGeminiModelsList,
+  pcm16ToWavBytes,
   resolveBackgroundTheme,
   resolveCharacterAnimation,
   sanitizeSvgContent,
@@ -317,3 +322,78 @@ test('parseGeminiModelsList filters generateContent models, strips prefix, dedup
   );
   assert.equal(result[0].label, 'gemini-helium — Gemini Helium');
 });
+
+test('buildFullScriptText joins non-empty narrations with spaces', () => {
+  const script = buildFullScriptText([
+    { ...DEFAULT_PROJECT.scenes[0], narration: 'First line.' },
+    { ...DEFAULT_PROJECT.scenes[1], narration: '   ' },
+    { ...DEFAULT_PROJECT.scenes[2], narration: 'Third line.' },
+  ]);
+  assert.equal(script, 'First line. Third line.');
+});
+
+test('matchScenesToAudioDuration scales by word count and matches exact audio length', () => {
+  const scenes = [
+    { ...DEFAULT_PROJECT.scenes[0], narration: 'one two' },
+    { ...DEFAULT_PROJECT.scenes[1], narration: 'one two three four five six' },
+  ];
+  const matched = matchScenesToAudioDuration(scenes, 20);
+  assert.equal(getTotalDuration(matched), 20);
+  assert.ok(matched[1].duration_sec > matched[0].duration_sec);
+
+  // Silent fallback scales proportionally without crashing
+  const silent = [
+    { ...DEFAULT_PROJECT.scenes[0], narration: '', duration_sec: 4 },
+    { ...DEFAULT_PROJECT.scenes[1], narration: '', duration_sec: 6 },
+  ];
+  const matchedSilent = matchScenesToAudioDuration(silent, 25);
+  assert.equal(getTotalDuration(matchedSilent), 25);
+});
+
+test('pcm16ToWavBytes writes valid RIFF WAVE header and preserves payload bytes', () => {
+  const pcm = new Uint8Array([1, 2, 3, 4]);
+  const wav = pcm16ToWavBytes(pcm, 24000, 1);
+  assert.equal(wav.byteLength, 48);
+  assert.equal(String.fromCharCode(...wav.slice(0, 4)), 'RIFF');
+  assert.equal(String.fromCharCode(...wav.slice(8, 12)), 'WAVE');
+  assert.equal(String.fromCharCode(...wav.slice(36, 40)), 'data');
+  assert.deepEqual(Array.from(wav.slice(44)), [1, 2, 3, 4]);
+});
+
+test('extractAudioFromGeminiResponse reads output_audio, steps[], and wraps PCM', () => {
+  const payloadBytes = new Uint8Array([10, 20, 30, 40]);
+  const b64 = Buffer.from(payloadBytes).toString('base64');
+
+  const directWav = extractAudioFromGeminiResponse({
+    output_audio: { data: b64, mime_type: 'audio/wav' },
+  });
+  assert.ok(directWav);
+  assert.equal(directWav.mimeType, 'audio/wav');
+  assert.deepEqual(Array.from(directWav.bytes), [10, 20, 30, 40]);
+
+  const pcmStep = extractAudioFromGeminiResponse({
+    steps: [{ content: [{ type: 'audio', data: b64, mime_type: 'audio/l16;rate=24000' }] }],
+  });
+  assert.ok(pcmStep);
+  assert.equal(pcmStep.mimeType, 'audio/wav');
+  assert.equal(pcmStep.bytes.byteLength, 48);
+  assert.equal(String.fromCharCode(...pcmStep.bytes.slice(0, 4)), 'RIFF');
+
+  assert.equal(extractAudioFromGeminiResponse({}), null);
+});
+
+test('filterVoicesByLanguage returns matching voices or falls back cleanly', () => {
+  const voices = [
+    { voiceURI: 'v1', name: 'English US', lang: 'en-US' },
+    { voiceURI: 'v2', name: 'Sinhala LK', lang: 'si-LK' },
+  ];
+  const si = filterVoicesByLanguage(voices, 'si');
+  assert.equal(si.hasExactMatch, true);
+  assert.equal(si.matched.length, 1);
+  assert.equal(si.matched[0].voiceURI, 'v2');
+
+  const noSi = filterVoicesByLanguage([{ voiceURI: 'v1', name: 'English US', lang: 'en-US' }], 'si');
+  assert.equal(noSi.hasExactMatch, false);
+  assert.equal(noSi.matched.length, 1);
+});
+

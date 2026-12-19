@@ -16,6 +16,7 @@ export const STORAGE_KEYS = {
   PROJECT: 'efv_project_json_v1',
   AI: 'efv_ai_settings_v1',
   GEMINI_MODELS: 'efv_gemini_models_v1',
+  VOICEOVER: 'efv_voiceover_settings_v1',
 } as const;
 
 export const DURATION_PRESETS: ReadonlyArray<{ seconds: number; label: string }> = [
@@ -371,4 +372,42 @@ export const ANIMATIONS: ReadonlyArray<{
   { value: 'slide_right', label: 'Slide Right', group: 'General' },
   { value: 'float', label: 'Float', group: 'General' },
   { value: 'pulse', label: 'Pulse', group: 'General' },
+];
+
+export const DEFAULT_VOICEOVER_SETTINGS: import('../types/studio').VoiceoverSettings = {
+  provider: 'browser',
+  language: 'en',
+  browserVoiceURI: '',
+  rate: 1.0,
+  pitch: 1.0,
+  speakDuringPlay: true,
+  geminiTtsModel: 'gemini-3.8-flash-lite-tts',
+  geminiTtsVoice: 'Kore',
+  geminiTtsKey: '',
+  openaiTtsUrl: 'https://api.openai.com/v1',
+  openaiTtsModel: 'tts-1',
+  openaiTtsVoice: 'alloy',
+  openaiTtsKey: '',
+};
+
+export const GEMINI_TTS_MODELS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'gemini-3.8-flash-lite-tts', label: 'gemini-3.8-flash-lite-tts (Fast — Default)' },
+  { id: 'gemini-3.8-flash-tts', label: 'gemini-3.8-flash-tts (Expressive / Studio)' },
+];
+
+export const GEMINI_TTS_VOICES: ReadonlyArray<string> = [
+  'Kore',
+  'Puck',
+  'Charon',
+  'Fenrir',
+  'Zephyr',
+];
+
+export const OPENAI_TTS_VOICES: ReadonlyArray<string> = [
+  'alloy',
+  'echo',
+  'fable',
+  'onyx',
+  'nova',
+  'shimmer',
 ];

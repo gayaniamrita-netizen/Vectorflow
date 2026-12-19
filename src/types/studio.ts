@@ -163,6 +163,24 @@ export interface SceneAtTimeResult {
   duration: number;
 }
 
+export type VoiceoverProvider = 'browser' | 'gemini_tts' | 'openai_tts';
+
+export interface VoiceoverSettings {
+  provider: VoiceoverProvider;
+  language: TargetLanguage;
+  browserVoiceURI: string;
+  rate: number;
+  pitch: number;
+  speakDuringPlay: boolean;
+  geminiTtsModel: string;
+  geminiTtsVoice: string;
+  geminiTtsKey: string;
+  openaiTtsUrl: string;
+  openaiTtsModel: string;
+  openaiTtsVoice: string;
+  openaiTtsKey: string;
+}
+
 export interface GeminiModelOption {
   id: string;
   label: string;

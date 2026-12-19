@@ -18,12 +18,17 @@ import type {
   GeminiModelOption,
   ProjectData,
   StyleConfig,
+  VoiceoverProvider,
+  VoiceoverSettings,
 } from '../types/studio';
 import {
   DEFAULT_GEMINI_MODELS,
   DEFAULT_PROJECT,
   DEFAULT_STYLE,
   DURATION_PRESETS,
+  GEMINI_TTS_MODELS,
+  GEMINI_TTS_VOICES,
+  OPENAI_TTS_VOICES,
   STORAGE_KEYS,
   TARGET_LANGUAGES,
 } from '../utils/defaults';
@@ -289,7 +294,9 @@ interface AIGeneratorModalProps {
   open: boolean;
   styleConfig: StyleConfig;
   aiSettings: AISettings;
+  voiceoverSettings: VoiceoverSettings;
   onUpdateSettings: (patch: Partial<AISettings>) => void;
+  onUpdateVoiceoverSettings: (patch: Partial<VoiceoverSettings>) => void;
   onLoadProject: (rawObj: unknown) => void;
   onClose: () => void;
 }
@@ -305,7 +312,9 @@ export function AIGeneratorModal({
   open,
   styleConfig,
   aiSettings,
+  voiceoverSettings,
   onUpdateSettings,
+  onUpdateVoiceoverSettings,
   onLoadProject,
   onClose,
 }: AIGeneratorModalProps) {
@@ -921,10 +930,172 @@ export function AIGeneratorModal({
             {status.text && <p className={`text-xs ${toneClass}`}>{status.text}</p>}
           </div>
 
+          <div className="pt-4 border-t border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-300">
+                3. Optional Voiceover API (TTS)
+              </div>
+              <span className="text-[11px] text-slate-500">
+                Saved in browser local storage
+              </span>
+            </div>
+
+            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3 space-y-3">
+              <div>
+                <label htmlFor="voProviderSelect" className="block text-[11px] text-slate-400 mb-1">
+                  Voiceover Provider
+                </label>
+                <select
+                  id="voProviderSelect"
+                  value={voiceoverSettings.provider}
+                  onChange={(e) =>
+                    onUpdateVoiceoverSettings({ provider: e.target.value as VoiceoverProvider })
+                  }
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="browser">Browser Speech Only (Zero-API / Offline)</option>
+                  <option value="gemini_tts">Gemini TTS (v1beta/interactions)</option>
+                  <option value="openai_tts">OpenAI-Compatible Speech (/audio/speech)</option>
+                </select>
+              </div>
+
+              {voiceoverSettings.provider === 'gemini_tts' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="geminiTtsModel" className="block text-[11px] text-slate-400 mb-1">
+                      TTS Model
+                    </label>
+                    <select
+                      id="geminiTtsModel"
+                      value={voiceoverSettings.geminiTtsModel}
+                      onChange={(e) =>
+                        onUpdateVoiceoverSettings({ geminiTtsModel: e.target.value })
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    >
+                      {GEMINI_TTS_MODELS.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="geminiTtsVoice" className="block text-[11px] text-slate-400 mb-1">
+                      Voice
+                    </label>
+                    <select
+                      id="geminiTtsVoice"
+                      value={voiceoverSettings.geminiTtsVoice}
+                      onChange={(e) =>
+                        onUpdateVoiceoverSettings({ geminiTtsVoice: e.target.value })
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    >
+                      {GEMINI_TTS_VOICES.map((voice) => (
+                        <option key={voice} value={voice}>
+                          {voice}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label htmlFor="geminiTtsKey" className="block text-[11px] text-slate-400 mb-1">
+                      TTS API Key (optional)
+                    </label>
+                    <input
+                      id="geminiTtsKey"
+                      type="password"
+                      placeholder="Reuses Gemini API key above if left blank"
+                      value={voiceoverSettings.geminiTtsKey}
+                      onChange={(e) =>
+                        onUpdateVoiceoverSettings({ geminiTtsKey: e.target.value.trim() })
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {voiceoverSettings.provider === 'openai_tts' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="openaiTtsUrl" className="block text-[11px] text-slate-400 mb-1">
+                      Speech Base URL
+                    </label>
+                    <input
+                      id="openaiTtsUrl"
+                      type="text"
+                      value={voiceoverSettings.openaiTtsUrl}
+                      onChange={(e) =>
+                        onUpdateVoiceoverSettings({ openaiTtsUrl: e.target.value.trim() })
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="openaiTtsKey" className="block text-[11px] text-slate-400 mb-1">
+                      TTS API Key (optional)
+                    </label>
+                    <input
+                      id="openaiTtsKey"
+                      type="password"
+                      placeholder="Reuses OpenAI key if blank"
+                      value={voiceoverSettings.openaiTtsKey}
+                      onChange={(e) =>
+                        onUpdateVoiceoverSettings({ openaiTtsKey: e.target.value.trim() })
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="openaiTtsModel" className="block text-[11px] text-slate-400 mb-1">
+                      Model
+                    </label>
+                    <input
+                      id="openaiTtsModel"
+                      type="text"
+                      value={voiceoverSettings.openaiTtsModel}
+                      onChange={(e) =>
+                        onUpdateVoiceoverSettings({ openaiTtsModel: e.target.value.trim() })
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="openaiTtsVoice" className="block text-[11px] text-slate-400 mb-1">
+                      Voice
+                    </label>
+                    <select
+                      id="openaiTtsVoice"
+                      value={voiceoverSettings.openaiTtsVoice}
+                      onChange={(e) =>
+                        onUpdateVoiceoverSettings({ openaiTtsVoice: e.target.value })
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    >
+                      {OPENAI_TTS_VOICES.map((voice) => (
+                        <option key={voice} value={voice}>
+                          {voice}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {voiceoverSettings.provider === 'browser' && (
+                <p className="text-[11px] text-slate-400">
+                  Local browser speech synthesis and manual audio uploads (.mp3, .wav, .ogg, .m4a) stay 100% usable with zero API keys.
+                </p>
+              )}
+            </div>
+          </div>
+
           <div className="pt-4 border-t border-slate-800 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <label htmlFor="manualJsonArea" className="text-xs font-semibold text-slate-300">
-                Paste AI JSON Response
+                4. Paste AI JSON Response
               </label>
               <button
                 type="button"
@@ -1107,7 +1278,7 @@ export function MobileMenuSheet({
               <span className="truncate">{audioFileName || 'Upload Audio Track'}</span>
               <input
                 type="file"
-                accept="audio/*"
+                accept=".mp3,.wav,.ogg,.m4a,audio/*"
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];

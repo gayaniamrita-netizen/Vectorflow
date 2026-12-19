@@ -952,3 +952,154 @@ export function parseGeminiModelsList(rawModels: unknown): GeminiModelOption[] {
     return a.id.localeCompare(b.id);
   });
 }
+
+export function buildFullScriptText(scenes: SceneItem[]): string {
+  return scenes
+    .map((sc) => String(sc.narration || '').trim())
+    .filter(Boolean)
+    .join(' ');
+}
+
+/**
+ * Matches total scene durations to a loaded voiceover audio track.
+ * Weights each scene by its spoken narration word count so longer lines
+ * receive proportionally more time for natural caption and transition sync.
+ */
+export function matchScenesToAudioDuration(
+  scenes: SceneItem[],
+  audioDurationSec: number,
+): SceneItem[] {
+  if (scenes.length === 0) return [];
+  const target = Math.max(scenes.length * 0.5, Math.round(Number(audioDurationSec) * 10) / 10);
+  const wordCounts = scenes.map((sc) => splitCaptionWords(sc.narration).length);
+  const totalWords = wordCounts.reduce((acc, n) => acc + n, 0);
+
+  if (totalWords <= 0) {
+    return fitScenesToTargetDuration(scenes, target);
+  }
+
+  // Give silent beats a small baseline weight (2 words equivalent) so visuals stay visible
+  const weights = wordCounts.map((wc) => Math.max(2, wc));
+  const totalWeight = weights.reduce((acc, w) => acc + w, 0);
+
+  const scaled = scenes.map((sc, idx) => ({
+    ...sc,
+    duration_sec: Math.max(0.5, Math.round(((weights[idx] / totalWeight) * target) * 10) / 10),
+  }));
+
+  const remainder = Math.round((target - getTotalDuration(scaled)) * 10) / 10;
+  if (Math.abs(remainder) >= 0.05) {
+    let bestIdx = scaled.length - 1;
+    let bestDur = -1;
+    scaled.forEach((sc, idx) => {
+      if (sc.duration_sec + remainder >= 0.5 && sc.duration_sec > bestDur) {
+        bestDur = sc.duration_sec;
+        bestIdx = idx;
+      }
+    });
+    scaled[bestIdx] = {
+      ...scaled[bestIdx],
+      duration_sec: Math.max(0.5, Math.round((scaled[bestIdx].duration_sec + remainder) * 10) / 10),
+    };
+  }
+
+  return scaled;
+}
+
+export function base64ToUint8Array(base64: string): Uint8Array {
+  const cleaned = String(base64 || '').replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+  const binary = atob(cleaned);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/**
+ * Wraps headerless 16-bit mono little-endian PCM bytes in a standard RIFF WAV container.
+ */
+export function pcm16ToWavBytes(pcmBytes: Uint8Array, sampleRate = 24000, numChannels = 1): Uint8Array {
+  const buffer = new ArrayBuffer(44 + pcmBytes.byteLength);
+  const view = new DataView(buffer);
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + pcmBytes.byteLength, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * numChannels * 2, true); // byte rate
+  view.setUint16(32, numChannels * 2, true); // block align
+  view.setUint16(34, 16, true); // bits per sample
+  writeStr(36, 'data');
+  view.setUint32(40, pcmBytes.byteLength, true);
+
+  new Uint8Array(buffer, 44).set(pcmBytes);
+  return new Uint8Array(buffer);
+}
+
+export interface ExtractedAudioResult {
+  bytes: Uint8Array;
+  mimeType: string;
+}
+
+export function extractAudioFromGeminiResponse(payload: unknown): ExtractedAudioResult | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const obj = payload as Record<string, unknown>;
+
+  // Modern Interactions API shape: { output_audio: { data, mime_type } }
+  const outAudio = obj.output_audio as { data?: unknown; mime_type?: unknown } | undefined;
+  if (outAudio && typeof outAudio.data === 'string' && outAudio.data.length > 0) {
+    const rawMime = typeof outAudio.mime_type === 'string' ? outAudio.mime_type : 'audio/wav';
+    const rawBytes = base64ToUint8Array(outAudio.data);
+    if (rawMime.toLowerCase().includes('l16') || rawMime.toLowerCase().includes('pcm')) {
+      return { bytes: pcm16ToWavBytes(rawBytes, 24000, 1), mimeType: 'audio/wav' };
+    }
+    return { bytes: rawBytes, mimeType: rawMime };
+  }
+
+  // Interactions API steps[] shape
+  if (Array.isArray(obj.steps)) {
+    for (let i = obj.steps.length - 1; i >= 0; i--) {
+      const step = obj.steps[i] as { content?: unknown };
+      if (!step || !Array.isArray(step.content)) continue;
+      for (const part of step.content) {
+        const p = part as { type?: unknown; data?: unknown; mime_type?: unknown };
+        if (p && p.type === 'audio' && typeof p.data === 'string' && p.data.length > 0) {
+          const rawMime = typeof p.mime_type === 'string' ? p.mime_type : 'audio/wav';
+          const rawBytes = base64ToUint8Array(p.data);
+          if (rawMime.toLowerCase().includes('l16') || rawMime.toLowerCase().includes('pcm')) {
+            return { bytes: pcm16ToWavBytes(rawBytes, 24000, 1), mimeType: 'audio/wav' };
+          }
+          return { bytes: rawBytes, mimeType: rawMime };
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+export interface SimpleVoiceOption {
+  voiceURI: string;
+  name: string;
+  lang: string;
+}
+
+export function filterVoicesByLanguage<T extends SimpleVoiceOption>(
+  voices: T[],
+  language: TargetLanguage,
+): { matched: T[]; hasExactMatch: boolean } {
+  const prefix = language === 'si' ? 'si' : 'en';
+  const matched = voices.filter((v) => v.lang.toLowerCase().startsWith(prefix));
+  if (matched.length > 0) {
+    return { matched, hasExactMatch: true };
+  }
+  return { matched: voices, hasExactMatch: false };
+}
