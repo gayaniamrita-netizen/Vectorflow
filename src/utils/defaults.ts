@@ -1,9 +1,11 @@
 import type {
   AISettings,
   AnimationType,
+  BackgroundTheme,
   GeminiModelOption,
   ProjectData,
   StyleConfig,
+  TargetLanguage,
   TemplateType,
 } from '../types/studio';
 
@@ -40,8 +42,8 @@ export const DEFAULT_STYLE: StyleConfig = {
     text_muted: '#94a3b8',
   },
   fonts: {
-    heading: '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif',
-    body: '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif',
+    heading: '"Plus Jakarta Sans", "Noto Sans Sinhala", system-ui, -apple-system, sans-serif',
+    body: '"Plus Jakarta Sans", "Noto Sans Sinhala", system-ui, -apple-system, sans-serif',
     mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
   },
   stroke_width: 4,
@@ -185,6 +187,7 @@ export const DEFAULT_PROJECT: ProjectData = {
 
 export const DEFAULT_AI_SETTINGS: AISettings = {
   provider: 'manual',
+  targetLanguage: 'en',
   ollamaUrl: 'http://localhost:11434',
   ollamaModel: 'llama3.2',
   geminiKey: '',
@@ -194,6 +197,20 @@ export const DEFAULT_AI_SETTINGS: AISettings = {
   openaiModel: 'gpt-4o-mini',
 };
 
+export const TARGET_LANGUAGES: ReadonlyArray<{ value: TargetLanguage; label: string }> = [
+  { value: 'en', label: 'English' },
+  { value: 'si', label: 'Sinhala (සිංහල)' },
+];
+
+export const BACKGROUND_THEMES: ReadonlyArray<{ value: BackgroundTheme; label: string }> = [
+  { value: 'auto', label: 'Auto (Match Scene)' },
+  { value: 'clean_studio', label: 'Clean Studio' },
+  { value: 'mountain_sky', label: 'Mountain & Sky' },
+  { value: 'tunnel_rock', label: 'Tunnel Rock Cross-Section' },
+  { value: 'surveying_grid', label: 'Surveying Grid' },
+  { value: 'comparison_backdrop', label: 'Comparison Backdrop' },
+];
+
 export const TEMPLATES: ReadonlyArray<{ value: TemplateType; label: string }> = [
   { value: 'title_hook', label: 'Title Hook' },
   { value: 'diagram_callout', label: 'Diagram Callout' },
@@ -202,11 +219,24 @@ export const TEMPLATES: ReadonlyArray<{ value: TemplateType; label: string }> = 
   { value: 'metric_counter', label: 'Metric Counter' },
 ];
 
-export const ANIMATIONS: ReadonlyArray<{ value: AnimationType; label: string }> = [
-  { value: 'zoom_in', label: 'Zoom In' },
-  { value: 'slide_left', label: 'Slide Left' },
-  { value: 'slide_right', label: 'Slide Right' },
-  { value: 'float', label: 'Float' },
-  { value: 'pulse', label: 'Pulse' },
-  { value: 'fade_in', label: 'Fade In' },
+export const ANIMATIONS: ReadonlyArray<{
+  value: AnimationType;
+  label: string;
+  group: 'People' | 'Machines & Tools' | 'Optical & Signal' | 'Static Structures' | 'General';
+}> = [
+  { value: 'walk', label: 'Walk (stride bob)', group: 'People' },
+  { value: 'point_inspect', label: 'Point / Inspect', group: 'People' },
+  { value: 'stand_idle', label: 'Stand Idle (breathing)', group: 'People' },
+  { value: 'drill_bore', label: 'Drill / Bore (particles)', group: 'Machines & Tools' },
+  { value: 'operate_steady', label: 'Operate Steady', group: 'Machines & Tools' },
+  { value: 'laser_sweep', label: 'Laser Sweep (beam)', group: 'Optical & Signal' },
+  { value: 'pulse_ping', label: 'Pulse Ping (rings)', group: 'Optical & Signal' },
+  { value: 'orbit_float', label: 'Orbit Float (satellite)', group: 'Optical & Signal' },
+  { value: 'static', label: 'Static (anchored)', group: 'Static Structures' },
+  { value: 'fade_in', label: 'Fade In', group: 'Static Structures' },
+  { value: 'zoom_in', label: 'Zoom In', group: 'Static Structures' },
+  { value: 'slide_left', label: 'Slide Left', group: 'General' },
+  { value: 'slide_right', label: 'Slide Right', group: 'General' },
+  { value: 'float', label: 'Float', group: 'General' },
+  { value: 'pulse', label: 'Pulse', group: 'General' },
 ];

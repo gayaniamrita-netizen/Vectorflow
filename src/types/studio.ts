@@ -5,15 +5,43 @@ export type TemplateType =
   | 'step_timeline'
   | 'metric_counter';
 
+export type BackgroundTheme =
+  | 'auto'
+  | 'clean_studio'
+  | 'mountain_sky'
+  | 'tunnel_rock'
+  | 'surveying_grid'
+  | 'comparison_backdrop';
+
+export type ResolvedBackgroundTheme = Exclude<BackgroundTheme, 'auto'>;
+
+export type AssetCategory = 'person' | 'machine' | 'optical' | 'structure' | 'general';
+
 export type AnimationType =
+  // People
+  | 'walk'
+  | 'point_inspect'
+  | 'stand_idle'
+  // Machines & tools
+  | 'drill_bore'
+  | 'operate_steady'
+  // Optical / signal devices
+  | 'laser_sweep'
+  | 'pulse_ping'
+  | 'orbit_float'
+  // Static structures
+  | 'static'
+  | 'fade_in'
   | 'zoom_in'
+  // Legacy / general
   | 'slide_left'
   | 'slide_right'
   | 'float'
-  | 'pulse'
-  | 'fade_in';
+  | 'pulse';
 
 export type AIProvider = 'ollama' | 'gemini' | 'openai' | 'manual';
+
+export type TargetLanguage = 'en' | 'si';
 
 export interface StylePalette {
   background: string;
@@ -58,9 +86,14 @@ export interface Placement {
   asset_id: string;
   x: number;
   y: number;
+  from_x?: number;
+  from_y?: number;
+  to_x?: number;
+  to_y?: number;
   scale: number;
   animation: AnimationType;
   label: string;
+  target_asset_id?: string;
 }
 
 export interface TimelineStep {
@@ -71,6 +104,7 @@ export interface TimelineStep {
 export interface SceneItem {
   id: string;
   template: TemplateType;
+  background_theme?: BackgroundTheme;
   heading: string;
   subtext: string;
   narration: string;
@@ -95,6 +129,7 @@ export interface ProjectData {
 
 export interface AISettings {
   provider: AIProvider;
+  targetLanguage: TargetLanguage;
   ollamaUrl: string;
   ollamaModel: string;
   geminiKey: string;
@@ -117,4 +152,3 @@ export interface GeminiModelOption {
   label: string;
   description?: string;
 }
-

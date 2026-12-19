@@ -1,14 +1,18 @@
 import type {
   AnimationType,
+  AssetCategory,
+  BackgroundTheme,
   GeminiModelOption,
   Placement,
   ProjectData,
+  ResolvedBackgroundTheme,
   SceneAtTimeResult,
   SceneItem,
   StyleConfig,
+  TargetLanguage,
   TemplateType,
 } from '../types/studio';
-import { ANIMATIONS, DEFAULT_STYLE, TEMPLATES } from './defaults';
+import { ANIMATIONS, BACKGROUND_THEMES, DEFAULT_STYLE, TEMPLATES } from './defaults';
 
 export function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -18,9 +22,40 @@ export function easeOutCubic(t: number): number {
   return 1 - Math.pow(1 - clamp(t, 0, 1), 3);
 }
 
+export function easeInOutQuad(t: number): number {
+  const x = clamp(t, 0, 1);
+  return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+}
+
 export function easeOutExpo(t: number): number {
   const x = clamp(t, 0, 1);
   return x === 1 ? 1 : 1 - Math.pow(2, -10 * x);
+}
+
+export function containsSinhala(text: string): boolean {
+  return /[\u0D80-\u0DFF]/.test(String(text || ''));
+}
+
+export function getEffectiveFontFamily(baseFont: string, text: string): string {
+  const cleanBase = String(baseFont || 'system-ui, sans-serif');
+  if (containsSinhala(text)) {
+    const sinhalaStack = '"Noto Sans Sinhala", "Nirmala UI", "Iskoola Pota"';
+    if (cleanBase.toLowerCase().includes('noto sans sinhala')) {
+      return cleanBase;
+    }
+    return `${sinhalaStack}, ${cleanBase}`;
+  }
+  return cleanBase;
+}
+
+/**
+ * Splits narration/captions strictly on whitespace so Sinhala combining marks
+ * (hal kirima, pillam, ZWJ ligatures) are never broken mid-character or mid-syllable.
+ */
+export function splitCaptionWords(text: string): string[] {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return [];
+  return trimmed.split(/\s+/).filter(Boolean);
 }
 
 export function sanitizeSvgContent(rawSvg: string): string {
@@ -67,8 +102,127 @@ function isValidTemplate(val: unknown): val is TemplateType {
   return TEMPLATES.some((t) => t.value === val);
 }
 
+function isValidBackgroundTheme(val: unknown): val is BackgroundTheme {
+  return BACKGROUND_THEMES.some((b) => b.value === val);
+}
+
 function isValidAnimation(val: unknown): val is AnimationType {
   return ANIMATIONS.some((a) => a.value === val);
+}
+
+export function resolveBackgroundTheme(scene: Pick<SceneItem, 'background_theme' | 'template' | 'heading' | 'subtext' | 'narration'>): ResolvedBackgroundTheme {
+  if (scene.background_theme && scene.background_theme !== 'auto' && isValidBackgroundTheme(scene.background_theme)) {
+    return scene.background_theme;
+  }
+
+  const hay = `${scene.heading} ${scene.subtext} ${scene.narration}`.toLowerCase();
+
+  // Tunnel / underground rock cross-section
+  if (/(tunnel|underground|bore|boring|tbm|drill|excavat|rock strata|geolog|cavern|mine|subway|උමග|උමං|පාෂාණ|භූගත|විදුම්)/.test(hay)) {
+    return 'tunnel_rock';
+  }
+
+  // Surveying / optical / laser / coordinate grid
+  if (/(survey|total station|prism|theodolite|coordinate|laser|align|topo|blueprint|grid|gps|gnss|satellite|radar|මිනුම්|ප්‍රිස්ම|ලේසර්|චන්ද්‍රිකා|සිතියම්|ජාල)/.test(hay)) {
+    return 'surveying_grid';
+  }
+
+  // Mountain / sky / outdoor terrain
+  if (/(mountain|hill|valley|sky|cloud|outdoor|terrain|ridge|summit|landscape|highway|bridge|forest|කඳු|කන්ද|අහස|පරිසර)/.test(hay)) {
+    return 'mountain_sky';
+  }
+
+  // Split comparison template or explicit compare keywords
+  if (scene.template === 'split_comparison' || /(vs\.?|versus|compare|comparison|before.+after|සංසන්දන)/.test(hay)) {
+    return 'comparison_backdrop';
+  }
+
+  return 'clean_studio';
+}
+
+export function classifyAssetCategory(assetId: string, label = ''): AssetCategory {
+  const hay = `${assetId} ${label}`.toLowerCase();
+
+  if (/(person|engineer|worker|surveyor|human|man|woman|crew|operator|architect|team|people|user|creator|ඉංජිනේරු|සේවක|මිනිසා)/.test(hay)) {
+    return 'person';
+  }
+  if (/(tbm|drill|bore|boring|cutter|machine|excavator|rig|crane|engine|pump|truck|robot|gear|hammer|saw|යන්ත්‍ර|විදුම්)/.test(hay)) {
+    return 'machine';
+  }
+  if (/(total_station|totalstation|station|prism|laser|satellite|sensor|beacon|antenna|radar|gnss|gps|optical|camera|lidar|signal|theodolite|ප්‍රිස්ම|චන්ද්‍රිකා|ලේසර්|සංවේදක)/.test(hay)) {
+    return 'optical';
+  }
+  if (/(mountain|hill|wall|building|tunnel|rock|cliff|bridge|tower|arch|portal|pillar|ground|structure|house|dam|foundation|කන්ද|කඳු|බිත්ති|උමග|ගොඩනැගි)/.test(hay)) {
+    return 'structure';
+  }
+  return 'general';
+}
+
+export function resolveCharacterAnimation(
+  rawAction: unknown,
+  assetId: string,
+  label = '',
+  narration = '',
+): AnimationType {
+  const category = classifyAssetCategory(assetId, label);
+  const actionStr = typeof rawAction === 'string' ? rawAction.trim().toLowerCase() : '';
+  const narr = narration.toLowerCase();
+
+  // Enforce safe character-matched actions when explicit action is invalid or unnatural
+  if (category === 'person') {
+    if (actionStr === 'walk' || actionStr === 'point_inspect' || actionStr === 'stand_idle') {
+      return actionStr;
+    }
+    if (actionStr === 'fade_in') return 'fade_in';
+    if (/(walk|move|step|cross|approach|enter|ඇවිද|ගමන්)/.test(narr)) return 'walk';
+    if (/(point|inspect|check|measure|look|examine|verify|පරීක්ෂා|මනි)/.test(narr)) return 'point_inspect';
+    return 'stand_idle';
+  }
+
+  if (category === 'structure') {
+    if (actionStr === 'static' || actionStr === 'fade_in' || actionStr === 'zoom_in') {
+      return actionStr;
+    }
+    // Never let static mountains, walls, or buildings bounce/slide unnaturally
+    return 'static';
+  }
+
+  if (category === 'machine') {
+    if (isValidAnimation(actionStr)) {
+      if (actionStr === 'drill_bore' || actionStr === 'operate_steady' || actionStr === 'fade_in' || actionStr === 'static') {
+        return actionStr;
+      }
+    }
+    if (/(drill|bore|excavat|cut|dig|carve|tunnel|විදුම්|කැණීම්)/.test(narr)) return 'drill_bore';
+    return 'operate_steady';
+  }
+
+  if (category === 'optical') {
+    if (isValidAnimation(actionStr)) {
+      if (
+        actionStr === 'laser_sweep' ||
+        actionStr === 'pulse_ping' ||
+        actionStr === 'orbit_float' ||
+        actionStr === 'static' ||
+        actionStr === 'fade_in'
+      ) {
+        return actionStr;
+      }
+    }
+    if (/(satellite|orbit|space|aerial|drone|චන්ද්‍රිකා)/.test(`${assetId} ${label} ${narr}`)) {
+      return 'orbit_float';
+    }
+    if (/(laser|beam|aim|align|target|sweep|total_station|station|prism|ලේසර්|ප්‍රිස්ම)/.test(`${assetId} ${label} ${narr}`)) {
+      return 'laser_sweep';
+    }
+    return 'pulse_ping';
+  }
+
+  if (isValidAnimation(actionStr)) {
+    return actionStr;
+  }
+
+  return 'zoom_in';
 }
 
 export function normalizeProject(raw: unknown): ProjectData {
@@ -92,44 +246,58 @@ export function normalizeProject(raw: unknown): ProjectData {
   const rawScenes = Array.isArray(input.scenes) ? input.scenes : [];
   proj.scenes = rawScenes.map((item, idx): SceneItem => {
     const s = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+    const narration = String(s.narration ?? '');
     const placements: Placement[] = [];
+
+    const parsePlacement = (p: Record<string, unknown>, defaultScale = 1.0, defaultY = 0.52): Placement => {
+      const asset_id = String(p.asset_id ?? '');
+      const label = String(p.label ?? p.text ?? '');
+      const baseX = clamp(Number(p.x ?? p.from_x ?? 0.5), 0, 1);
+      const baseY = clamp(Number(p.y ?? p.from_y ?? defaultY), 0, 1);
+      const hasFromX = p.from_x !== undefined && Number.isFinite(Number(p.from_x));
+      const hasFromY = p.from_y !== undefined && Number.isFinite(Number(p.from_y));
+      const hasToX = p.to_x !== undefined && Number.isFinite(Number(p.to_x));
+      const hasToY = p.to_y !== undefined && Number.isFinite(Number(p.to_y));
+
+      const rawAct = p.action ?? p.animation;
+      const animation = resolveCharacterAnimation(rawAct, asset_id, label, narration);
+
+      const placement: Placement = {
+        asset_id,
+        x: baseX,
+        y: baseY,
+        scale: clamp(Number(p.scale ?? defaultScale), 0.1, 4),
+        animation,
+        label,
+      };
+
+      if (hasFromX || hasToX) {
+        placement.from_x = clamp(hasFromX ? Number(p.from_x) : baseX, 0, 1);
+        placement.to_x = clamp(hasToX ? Number(p.to_x) : baseX, 0, 1);
+      }
+      if (hasFromY || hasToY) {
+        placement.from_y = clamp(hasFromY ? Number(p.from_y) : baseY, 0, 1);
+        placement.to_y = clamp(hasToY ? Number(p.to_y) : baseY, 0, 1);
+      }
+      if (typeof p.target_asset_id === 'string' && p.target_asset_id.trim()) {
+        placement.target_asset_id = p.target_asset_id.trim();
+      }
+      return placement;
+    };
 
     if (Array.isArray(s.placements) && s.placements.length > 0) {
       for (const rawP of s.placements) {
         if (!rawP || typeof rawP !== 'object') continue;
-        const p = rawP as Record<string, unknown>;
-        placements.push({
-          asset_id: String(p.asset_id ?? ''),
-          x: clamp(Number(p.x ?? 0.5), 0, 1),
-          y: clamp(Number(p.y ?? 0.52), 0, 1),
-          scale: clamp(Number(p.scale ?? 1.0), 0.1, 4),
-          animation: isValidAnimation(p.animation) ? p.animation : 'zoom_in',
-          label: String(p.label ?? ''),
-        });
+        placements.push(parsePlacement(rawP as Record<string, unknown>, 1.0, 0.52));
       }
     } else if (typeof s.asset_id === 'string' && s.asset_id) {
-      placements.push({
-        asset_id: s.asset_id,
-        x: clamp(Number(s.x ?? 0.5), 0, 1),
-        y: clamp(Number(s.y ?? 0.55), 0, 1),
-        scale: clamp(Number(s.scale ?? 1.2), 0.1, 4),
-        animation: isValidAnimation(s.animation) ? s.animation : 'zoom_in',
-        label: String(s.label ?? ''),
-      });
+      placements.push(parsePlacement(s, 1.2, 0.55));
     }
 
     if (Array.isArray(s.callouts)) {
       for (const rawC of s.callouts) {
         if (!rawC || typeof rawC !== 'object') continue;
-        const c = rawC as Record<string, unknown>;
-        placements.push({
-          asset_id: String(c.asset_id ?? ''),
-          x: clamp(Number(c.x ?? 0.5), 0, 1),
-          y: clamp(Number(c.y ?? 0.5), 0, 1),
-          scale: clamp(Number(c.scale ?? 0.8), 0.1, 4),
-          animation: isValidAnimation(c.animation) ? c.animation : 'fade_in',
-          label: String(c.label ?? c.text ?? ''),
-        });
+        placements.push(parsePlacement(rawC as Record<string, unknown>, 0.8, 0.5));
       }
     }
 
@@ -148,13 +316,15 @@ export function normalizeProject(raw: unknown): ProjectData {
         ];
 
     const numericMetric = Number(s.metric_value);
+    const rawBg = s.background_theme ?? s.background;
 
     return {
       id: typeof s.id === 'string' && s.id ? s.id : `sc_${Date.now()}_${idx}`,
       template: isValidTemplate(s.template) ? s.template : 'title_hook',
+      background_theme: isValidBackgroundTheme(rawBg) ? rawBg : 'auto',
       heading: String(s.heading ?? 'Scene Heading'),
       subtext: String(s.subtext ?? ''),
-      narration: String(s.narration ?? ''),
+      narration,
       duration_sec: Math.max(0.5, Number(s.duration_sec) || 4.5),
       placements,
       left_title: String(s.left_title ?? 'Before'),
@@ -211,39 +381,185 @@ export function formatTime(sec: number): string {
   return `${String(mins).padStart(2, '0')}:${rem}`;
 }
 
-export function computePlacementTransform(p: Placement, localTime: number) {
+export function getPlacementPathCoords(p: Placement, progress: number) {
+  const startX = p.from_x !== undefined && Number.isFinite(p.from_x) ? p.from_x : p.x;
+  const startY = p.from_y !== undefined && Number.isFinite(p.from_y) ? p.from_y : p.y;
+  const endX = p.to_x !== undefined && Number.isFinite(p.to_x) ? p.to_x : p.x;
+  const endY = p.to_y !== undefined && Number.isFinite(p.to_y) ? p.to_y : p.y;
+
+  const dx = endX - startX;
+  const dy = endY - startY;
+  const dist = Math.hypot(dx, dy);
+  const isMoving = dist > 0.008;
+  const eased = easeInOutQuad(progress);
+
+  return {
+    x: startX + dx * eased,
+    y: startY + dy * eased,
+    startX,
+    startY,
+    endX,
+    endY,
+    dx,
+    dy,
+    dirX: dx < -0.005 ? -1 : 1,
+    isMoving,
+  };
+}
+
+export interface PlacementTransform {
+  baseXNorm: number;
+  baseYNorm: number;
+  offsetX: number;
+  offsetY: number;
+  rotationRad: number;
+  animScale: number;
+  animScaleX: number;
+  animScaleY: number;
+  alpha: number;
+  isMoving: boolean;
+  dirX: number;
+  progress: number;
+}
+
+export function computePlacementTransform(
+  p: Placement,
+  localTime: number,
+  duration = 5.0,
+): PlacementTransform {
+  const dur = Math.max(0.5, duration || 5.0);
+  const progress = clamp(localTime / dur, 0, 1);
+  const path = getPlacementPathCoords(p, progress);
   const enter = easeOutCubic(localTime / 0.55);
+
   let offsetX = 0;
   let offsetY = 0;
+  let rotationRad = 0;
   let animScale = 1;
-  const alpha = enter;
+  let animScaleX = 1;
+  let animScaleY = 1;
+  let alpha = 1;
 
   switch (p.animation) {
-    case 'zoom_in':
-      animScale = 0.6 + 0.4 * enter;
+    case 'walk': {
+      alpha = easeOutCubic(localTime / 0.35);
+      // Natural stride bob & slight forward lean along movement path
+      const stride = localTime * 7.5;
+      offsetY = -Math.abs(Math.sin(stride)) * (path.isMoving ? 14 : 6);
+      rotationRad = Math.sin(stride) * 0.045 + (path.isMoving ? path.dirX * 0.04 : 0);
       break;
-    case 'slide_left':
+    }
+    case 'point_inspect': {
+      alpha = enter;
+      // Subtle leaning inspection cadence without bouncing or spinning
+      rotationRad = Math.sin(localTime * 1.9) * 0.035;
+      offsetY = Math.sin(localTime * 1.9) * 3;
+      break;
+    }
+    case 'stand_idle': {
+      alpha = enter;
+      // Calm subtle breathing
+      const breath = Math.sin(localTime * 2.2) * 0.018;
+      animScaleY = 1 + breath;
+      animScaleX = 1 - breath * 0.35;
+      break;
+    }
+    case 'drill_bore': {
+      alpha = easeOutCubic(localTime / 0.35);
+      // Forward thrust + controlled high-frequency boring vibration
+      offsetX = Math.sin(localTime * 34) * 3.2 + (path.isMoving ? path.dirX * 4 * Math.sin(localTime * 8) : 0);
+      offsetY = Math.cos(localTime * 29) * 2.4;
+      rotationRad = Math.sin(localTime * 24) * 0.018;
+      break;
+    }
+    case 'operate_steady': {
+      alpha = enter;
+      offsetY = Math.sin(localTime * 18) * 1.6;
+      rotationRad = Math.sin(localTime * 12) * 0.008;
+      break;
+    }
+    case 'laser_sweep':
+    case 'pulse_ping': {
+      alpha = enter;
+      // Optical device stays firmly planted for precision aiming
+      break;
+    }
+    case 'orbit_float': {
+      alpha = enter;
+      offsetX = Math.sin(localTime * 1.1) * 14;
+      offsetY = Math.sin(localTime * 2.2) * 10;
+      rotationRad = Math.sin(localTime * 0.9) * 0.05;
+      break;
+    }
+    case 'static': {
+      alpha = 1;
+      break;
+    }
+    case 'fade_in': {
+      alpha = enter;
+      break;
+    }
+    case 'zoom_in': {
+      alpha = enter;
+      animScale = 0.72 + 0.28 * enter;
+      break;
+    }
+    case 'slide_left': {
+      alpha = enter;
       offsetX = (1 - enter) * 180;
       break;
-    case 'slide_right':
+    }
+    case 'slide_right': {
+      alpha = enter;
       offsetX = (enter - 1) * 180;
       break;
-    case 'float':
-      offsetY = Math.sin(localTime * 2.8) * 16;
+    }
+    case 'float': {
+      alpha = enter;
+      offsetY = Math.sin(localTime * 2.8) * 14;
       break;
-    case 'pulse':
-      animScale = (0.85 + 0.15 * enter) * (1 + Math.sin(localTime * 4) * 0.045);
+    }
+    case 'pulse': {
+      alpha = enter;
+      animScale = (0.9 + 0.1 * enter) * (1 + Math.sin(localTime * 4) * 0.045);
       break;
-    case 'fade_in':
+    }
     default:
+      alpha = enter;
       break;
   }
 
-  return { offsetX, offsetY, animScale, alpha };
+  return {
+    baseXNorm: path.x,
+    baseYNorm: path.y,
+    offsetX,
+    offsetY,
+    rotationRad,
+    animScale,
+    animScaleX,
+    animScaleY,
+    alpha,
+    isMoving: path.isMoving,
+    dirX: path.dirX,
+    progress,
+  };
 }
 
-export function buildStrictAIPrompt(styleConfig: StyleConfig, topic: string, durationSec: number) {
+export function buildStrictAIPrompt(
+  styleConfig: StyleConfig,
+  topic: string,
+  durationSec: number,
+  targetLanguage: TargetLanguage = 'en',
+) {
   const pal = styleConfig.palette;
+  const languageRule =
+    targetLanguage === 'si'
+      ? `LANGUAGE RULE (SINHALA):
+- Write ALL viewer-facing text ("title", "heading", "subtext", "narration", "label", "left_title", "left_text", "right_title", "right_text", "steps[].title", "steps[].detail", and "metric_label") in natural, clear, grammatically accurate Sinhala (සිංහල Unicode script).
+- Keep ALL JSON keys, "id", "asset_id", "target_asset_id", "template", "background_theme", and "action"/"animation" enum values in English snake_case.`
+      : `LANGUAGE RULE (ENGLISH):
+- Write all viewer-facing text in clear, concise, engaging English.`;
+
   const systemPrompt = `You are a 2D flat-vector explainer video director and SVG illustrator.
 Return ONLY valid JSON (no markdown fences, no commentary) matching this exact schema:
 {
@@ -255,12 +571,23 @@ Return ONLY valid JSON (no markdown fences, no commentary) matching this exact s
     {
       "id": "sc_1",
       "template": "title_hook | diagram_callout | split_comparison | step_timeline | metric_counter",
+      "background_theme": "clean_studio | mountain_sky | tunnel_rock | surveying_grid | comparison_backdrop",
       "heading": "Punchy 3-7 word heading",
       "subtext": "Optional short subtitle",
       "narration": "Natural spoken voiceover sentence(s) timed cleanly for this scene.",
       "duration_sec": 5.0,
       "placements": [
-        { "asset_id": "asset_key_snake_case", "x": 0.5, "y": 0.55, "scale": 1.2, "animation": "zoom_in | slide_left | slide_right | float | pulse | fade_in", "label": "Optional short callout" }
+        {
+          "asset_id": "asset_key_snake_case",
+          "from_x": 0.25,
+          "from_y": 0.58,
+          "to_x": 0.72,
+          "to_y": 0.58,
+          "scale": 1.0,
+          "action": "walk | point_inspect | stand_idle | drill_bore | operate_steady | laser_sweep | pulse_ping | orbit_float | static | fade_in | zoom_in",
+          "label": "Optional short callout",
+          "target_asset_id": "Optional prism/target asset_id when action is laser_sweep"
+        }
       ],
       "left_title": "Used only if split_comparison",
       "left_text": "Used only if split_comparison",
@@ -275,13 +602,22 @@ Return ONLY valid JSON (no markdown fences, no commentary) matching this exact s
   ]
 }
 
-CRITICAL RULES:
-1. Every SVG in "assets" MUST contain clean flat-vector primitives (<circle>, <rect>, <path>, <polygon>, <ellipse>, <line>) designed inside a 0 0 200 200 coordinate space. Use these palette colors: primary=${pal.primary}, secondary=${pal.secondary}, accent=${pal.accent}, danger=${pal.danger}, surface=${pal.surface}, text=${pal.text_primary}.
-2. Keep placements centered nicely in 9:16 vertical space (x between 0.2 and 0.8, y between 0.36 and 0.68 so headings at top and captions at bottom stay clear).
-3. Use a variety of templates across scenes (start with title_hook, include diagram_callout, split_comparison, step_timeline, or metric_counter where appropriate).
-4. Sum of all scene "duration_sec" values MUST approximately equal ${durationSec} seconds.`;
+${languageRule}
 
-  const userPrompt = `Create a ${durationSec}-second vertical 9:16 flat-vector explainer video about: "${topic}".`;
+CRITICAL SCENE, PATH & CHARACTER ACTION RULES:
+1. Every SVG in "assets" MUST contain clean flat-vector primitives (<circle>, <rect>, <path>, <polygon>, <ellipse>, <line>) inside a 0 0 200 200 viewBox using palette colors: primary=${pal.primary}, secondary=${pal.secondary}, accent=${pal.accent}, danger=${pal.danger}, surface=${pal.surface}, text=${pal.text_primary}.
+2. Choose "background_theme" per scene to match the setting of that scene's heading and narration ("mountain_sky", "tunnel_rock", "surveying_grid", "comparison_backdrop", or "clean_studio").
+3. REQUIRED PATH MOTION & PHYSICAL ACTIONS:
+   For every placement, explicitly pick "action", "from_x", "from_y", "to_x", and "to_y" based on what that asset is physically doing in the scene's narration:
+   - People (engineer, worker, surveyor): use "walk" (with different from_x/to_x along the path), "point_inspect", or "stand_idle" — NEVER spinning, floating, or flying.
+   - Machines & Tools (TBM, drill, excavator): use "drill_bore" (advancing from_x/from_y toward to_x/to_y into the rock face) or "operate_steady".
+   - Optical / Signal Devices (Total Station, Prism, Satellite): use "laser_sweep" (include "target_asset_id" pointing to the prism/target device), "pulse_ping", or "orbit_float" (satellites only).
+   - Static Structures (mountain, building, tunnel wall, arch): keep firmly anchored with identical from_x/to_x and from_y/to_y using "static", "fade_in", or "zoom_in" — NEVER bouncing or sliding.
+4. Keep placements cleanly inside safe 9:16 margins (x between 0.18 and 0.82, y between 0.36 and 0.68 so headings at top and captions at bottom stay clear).
+5. Use varied templates across scenes. Sum of all scene "duration_sec" values MUST approximately equal ${durationSec} seconds.`;
+
+  const langLabel = targetLanguage === 'si' ? ' in Sinhala (සිංහල)' : ' in English';
+  const userPrompt = `Create a ${durationSec}-second vertical 9:16 flat-vector explainer video${langLabel} about: "${topic}".`;
   return { systemPrompt, userPrompt };
 }
 

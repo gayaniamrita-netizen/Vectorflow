@@ -24,6 +24,7 @@ import {
   DEFAULT_PROJECT,
   DEFAULT_STYLE,
   STORAGE_KEYS,
+  TARGET_LANGUAGES,
 } from '../utils/defaults';
 import {
   buildStrictAIPrompt,
@@ -399,7 +400,12 @@ export function AIGeneratorModal({
   const handleCopyPrompt = async () => {
     const cleanTopic = topic.trim() || 'How Solar Panels Work';
     const dur = Math.max(10, Number(duration) || 45);
-    const { systemPrompt, userPrompt } = buildStrictAIPrompt(styleConfig, cleanTopic, dur);
+    const { systemPrompt, userPrompt } = buildStrictAIPrompt(
+      styleConfig,
+      cleanTopic,
+      dur,
+      aiSettings.targetLanguage || 'en',
+    );
     const copied = await copyTextToClipboard(`${systemPrompt}\n\nUSER REQUEST:\n${userPrompt}`);
     setStatus(
       copied
@@ -421,7 +427,12 @@ export function AIGeneratorModal({
       return;
     }
 
-    const { systemPrompt, userPrompt } = buildStrictAIPrompt(styleConfig, cleanTopic, dur);
+    const { systemPrompt, userPrompt } = buildStrictAIPrompt(
+      styleConfig,
+      cleanTopic,
+      dur,
+      aiSettings.targetLanguage || 'en',
+    );
     setIsGenerating(true);
     setStatus({ text: `Calling ${aiSettings.provider}...`, tone: 'busy' });
 
@@ -779,7 +790,7 @@ export function AIGeneratorModal({
 
           <div className="space-y-3">
             <div className="text-xs font-semibold text-slate-300">2. Generate From Topic</div>
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
               <div className="sm:col-span-3">
                 <label htmlFor="aiTopicInput" className="block text-[11px] text-slate-400 mb-1">
                   Video Topic or Concept
@@ -789,13 +800,36 @@ export function AIGeneratorModal({
                   type="text"
                   value={topic}
                   onChange={(e) => setTopic(e.target.value)}
-                  placeholder="e.g., How Compound Interest Multiplies Wealth Over Time"
+                  placeholder={
+                    aiSettings.targetLanguage === 'si'
+                      ? 'උදා: උමං මාර්ග ඉංජිනේරු මිනුම්කරණය'
+                      : 'e.g., How Compound Interest Multiplies Wealth Over Time'
+                  }
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500"
                 />
               </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="aiLanguageSelect" className="block text-[11px] text-slate-400 mb-1">
+                  Target Language
+                </label>
+                <select
+                  id="aiLanguageSelect"
+                  value={aiSettings.targetLanguage || 'en'}
+                  onChange={(e) =>
+                    onUpdateSettings({ targetLanguage: e.target.value as 'en' | 'si' })
+                  }
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-sm text-white focus:outline-none focus:border-indigo-500"
+                >
+                  {TARGET_LANGUAGES.map((lang) => (
+                    <option key={lang.value} value={lang.value}>
+                      {lang.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div>
                 <label htmlFor="aiDurationInput" className="block text-[11px] text-slate-400 mb-1">
-                  Duration (sec)
+                  Duration (s)
                 </label>
                 <input
                   id="aiDurationInput"

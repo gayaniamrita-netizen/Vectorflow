@@ -1,6 +1,21 @@
 import { Plus, Trash2 } from 'lucide-react';
-import type { AnimationType, Placement, SceneItem, TemplateType } from '../types/studio';
-import { ANIMATIONS, TEMPLATES } from '../utils/defaults';
+import type {
+  AnimationType,
+  BackgroundTheme,
+  Placement,
+  SceneItem,
+  TemplateType,
+} from '../types/studio';
+import { ANIMATIONS, BACKGROUND_THEMES, TEMPLATES } from '../utils/defaults';
+import { resolveBackgroundTheme } from '../utils/studioLogic';
+
+const ANIMATION_GROUPS = [
+  'People',
+  'Machines & Tools',
+  'Optical & Signal',
+  'Static Structures',
+  'General',
+] as const;
 
 interface SceneInspectorPanelProps {
   scene: SceneItem | undefined;
@@ -109,6 +124,35 @@ export function SceneInspectorPanel({
             className="w-full min-h-[40px] lg:min-h-0 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs font-mono tabular-nums text-white focus:outline-none focus:border-indigo-500"
           />
         </div>
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <label htmlFor="inspBgTheme" className="block text-xs font-medium text-slate-400">
+            Background Theme
+          </label>
+          {(!scene.background_theme || scene.background_theme === 'auto') && (
+            <span className="text-[11px] text-indigo-300">
+              Auto:{' '}
+              {BACKGROUND_THEMES.find((b) => b.value === resolveBackgroundTheme(scene))?.label ||
+                'Clean Studio'}
+            </span>
+          )}
+        </div>
+        <select
+          id="inspBgTheme"
+          value={scene.background_theme || 'auto'}
+          onChange={(e) =>
+            onUpdateScene({ background_theme: e.target.value as BackgroundTheme })
+          }
+          className="w-full min-h-[40px] lg:min-h-0 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+        >
+          {BACKGROUND_THEMES.map((b) => (
+            <option key={b.value} value={b.value}>
+              {b.label}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div>
@@ -382,14 +426,48 @@ export function SceneInspectorPanel({
                       }
                       className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
                     >
-                      {ANIMATIONS.map((a) => (
-                        <option key={a.value} value={a.value}>
-                          {a.label}
-                        </option>
+                      {ANIMATION_GROUPS.map((group) => (
+                        <optgroup key={group} label={group}>
+                          {ANIMATIONS.filter((a) => a.group === group).map((a) => (
+                            <option key={a.value} value={a.value}>
+                              {a.label}
+                            </option>
+                          ))}
+                        </optgroup>
                       ))}
                     </select>
                   </div>
                 </div>
+
+                {p.animation === 'laser_sweep' && (
+                  <div>
+                    <label
+                      htmlFor={`pl-target-${pi}`}
+                      className="block text-[11px] text-slate-400 mb-1"
+                    >
+                      Laser Target Asset (optional)
+                    </label>
+                    <select
+                      id={`pl-target-${pi}`}
+                      value={p.target_asset_id || ''}
+                      onChange={(e) =>
+                        updatePlacement(pi, { target_asset_id: e.target.value || undefined })
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    >
+                      <option value="">Auto (nearest prism/asset)</option>
+                      {scene.placements
+                        .map((other, oi) => ({ other, oi }))
+                        .filter(({ other, oi }) => oi !== pi && other.asset_id)
+                        .map(({ other, oi }) => (
+                          <option key={`${other.asset_id}-${oi}`} value={other.asset_id}>
+                            {other.asset_id}
+                            {other.label ? ` (${other.label})` : ''}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-3 gap-2">
                   <div>
@@ -447,6 +525,136 @@ export function SceneInspectorPanel({
                     />
                   </div>
                 </div>
+
+                {(() => {
+                  const hasPath =
+                    p.from_x !== undefined ||
+                    p.to_x !== undefined ||
+                    p.from_y !== undefined ||
+                    p.to_y !== undefined;
+                  const fx = p.from_x ?? p.x;
+                  const fy = p.from_y ?? p.y;
+                  const tx = p.to_x ?? p.x;
+                  const ty = p.to_y ?? p.y;
+
+                  return (
+                    <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-medium text-slate-300">
+                          Path Motion (From → To)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (hasPath) {
+                              updatePlacement(pi, {
+                                from_x: undefined,
+                                from_y: undefined,
+                                to_x: undefined,
+                                to_y: undefined,
+                              });
+                            } else {
+                              updatePlacement(pi, {
+                                from_x: Math.max(0.15, p.x - 0.18),
+                                from_y: p.y,
+                                to_x: Math.min(0.85, p.x + 0.18),
+                                to_y: p.y,
+                              });
+                            }
+                          }}
+                          className="text-[11px] text-indigo-300 hover:text-indigo-200 transition"
+                        >
+                          {hasPath ? 'Use Static' : 'Enable Path'}
+                        </button>
+                      </div>
+
+                      {hasPath && (
+                        <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+                          <div>
+                            <label
+                              htmlFor={`pl-fx-${pi}`}
+                              className="block text-[10px] text-slate-400 font-mono tabular-nums mb-0.5"
+                            >
+                              From X {fx.toFixed(2)}
+                            </label>
+                            <input
+                              id={`pl-fx-${pi}`}
+                              type="range"
+                              min={0}
+                              max={1}
+                              step={0.01}
+                              value={fx}
+                              onChange={(e) =>
+                                updatePlacement(pi, { from_x: Number(e.target.value) })
+                              }
+                              className="w-full accent-emerald-500"
+                            />
+                          </div>
+                          <div>
+                            <label
+                              htmlFor={`pl-tx-${pi}`}
+                              className="block text-[10px] text-slate-400 font-mono tabular-nums mb-0.5"
+                            >
+                              To X {tx.toFixed(2)}
+                            </label>
+                            <input
+                              id={`pl-tx-${pi}`}
+                              type="range"
+                              min={0}
+                              max={1}
+                              step={0.01}
+                              value={tx}
+                              onChange={(e) =>
+                                updatePlacement(pi, { to_x: Number(e.target.value) })
+                              }
+                              className="w-full accent-amber-500"
+                            />
+                          </div>
+                          <div>
+                            <label
+                              htmlFor={`pl-fy-${pi}`}
+                              className="block text-[10px] text-slate-400 font-mono tabular-nums mb-0.5"
+                            >
+                              From Y {fy.toFixed(2)}
+                            </label>
+                            <input
+                              id={`pl-fy-${pi}`}
+                              type="range"
+                              min={0}
+                              max={1}
+                              step={0.01}
+                              value={fy}
+                              onChange={(e) =>
+                                updatePlacement(pi, { from_y: Number(e.target.value) })
+                              }
+                              className="w-full accent-emerald-500"
+                            />
+                          </div>
+                          <div>
+                            <label
+                              htmlFor={`pl-ty-${pi}`}
+                              className="block text-[10px] text-slate-400 font-mono tabular-nums mb-0.5"
+                            >
+                              To Y {ty.toFixed(2)}
+                            </label>
+                            <input
+                              id={`pl-ty-${pi}`}
+                              type="range"
+                              min={0}
+                              max={1}
+                              step={0.01}
+                              value={ty}
+                              onChange={(e) =>
+                                updatePlacement(pi, { to_y: Number(e.target.value) })
+                              }
+                              className="w-full accent-amber-500"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div>
                   <label
