@@ -10,6 +10,7 @@ export { STYLE_OPTIONS };
 
 const VALID_STYLE_IDS: ReadonlyArray<StyleId> = [
   'clean_vector',
+  'diagram_explainer',
   'paper_puppet',
   'whiteboard_sketch',
   'retro_crt',
@@ -23,9 +24,11 @@ export function normalizeStyleId(raw: unknown): StyleId {
 
 export function createStyleRenderersRegistry(
   cleanVectorPlugin: RenderStylePlugin,
+  diagramExplainerPlugin: RenderStylePlugin,
 ): Record<StyleId, RenderStylePlugin> {
   return {
     clean_vector: cleanVectorPlugin,
+    diagram_explainer: diagramExplainerPlugin,
     paper_puppet: paperPuppetRenderer,
     whiteboard_sketch: whiteboardSketchRenderer,
     retro_crt: retroCrtRenderer,

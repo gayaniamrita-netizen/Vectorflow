@@ -1,5 +1,6 @@
 export type StyleId =
   | 'clean_vector'
+  | 'diagram_explainer'
   | 'paper_puppet'
   | 'whiteboard_sketch'
   | 'retro_crt'
@@ -25,17 +26,64 @@ export type CameraFraming =
   | 'pan_right'
   | 'slow_zoom_in';
 
+export type CameraEase = 'inOutCubic' | 'inOutQuint' | 'outCubic' | 'linear';
+
+export interface CameraKeyframe {
+  t: number; // seconds from scene start
+  x: number; // normalized 0..1 focal point X
+  y: number; // normalized 0..1 focal point Y
+  zoom: number; // 1.0 = wide, 1.5–2.5 = close-up
+  ease?: CameraEase;
+  sfx?: SfxOneShotType;
+}
+
 export type BackgroundTheme =
   | 'auto'
   | 'clean_studio'
   | 'mountain_sky'
   | 'tunnel_rock'
   | 'surveying_grid'
+  | 'minimal_white'
   | 'comparison_backdrop';
 
 export type ResolvedBackgroundTheme = Exclude<BackgroundTheme, 'auto'>;
 
 export type AssetCategory = 'person' | 'machine' | 'optical' | 'structure' | 'general';
+
+export type PlacementLayer = 'background' | 'midground' | 'foreground';
+
+export type PlacementAmbient = 'none' | 'drift_x' | 'pulse_glow' | 'spin' | 'vibrate';
+
+export type DiagramOverlayKind =
+  | 'dashed_beam'
+  | 'dimension_bar'
+  | 'progress_mask'
+  | 'angle_arc'
+  | 'target_reticle'
+  | 'status_check'
+  | 'status_error';
+
+export interface DiagramOverlay {
+  id: string;
+  kind: DiagramOverlayKind;
+  x1: number;
+  y1: number;
+  x2?: number;
+  y2?: number;
+  radius?: number;
+  start_angle_deg?: number;
+  end_angle_deg?: number;
+  label?: string;
+  color?: string;
+  dash?: number[];
+  stroke_width?: number;
+  enter_at: number;
+  duration?: number;
+  exit_at?: number;
+  sfx?: SfxOneShotType;
+}
+
+export type CaptionStyleMode = 'boxed' | 'kinetic_minimal';
 
 export type AnimationType =
   // People
@@ -116,6 +164,15 @@ export interface Placement {
   target_asset_id?: string;
   pose?: string;
   mouth_state?: MouthState;
+  enter_at?: number;
+  exit_at?: number;
+  anchor_offset?: [number, number];
+  pill_offset?: [number, number];
+  callout_color?: string;
+  sfx?: SfxOneShotType;
+  callout_sfx?: SfxOneShotType;
+  layer?: PlacementLayer;
+  ambient?: PlacementAmbient;
 }
 
 export interface TimelineStep {
@@ -199,10 +256,15 @@ export interface SceneItem {
   beat_role?: string;
   transition?: TransitionType;
   camera?: CameraFraming;
+  camera_keyframes?: CameraKeyframe[];
+  show_heading_overlay?: boolean;
   background_theme?: BackgroundTheme;
   palette_mood?: PaletteMood;
   weather?: WeatherType;
   hud_card?: HudCard;
+  overlays?: DiagramOverlay[];
+  transition_target?: [number, number];
+  caption_style?: CaptionStyleMode;
   sfx_bed?: SfxBedType;
   sfx_hit?: SfxOneShotType;
   heading: string;

@@ -2,14 +2,23 @@ import type {
   AnimationType,
   AssetCategory,
   BackgroundTheme,
+  CameraEase,
   CameraFraming,
+  CameraKeyframe,
+  CaptionStyleMode,
+  DiagramOverlay,
+  DiagramOverlayKind,
   GeminiModelOption,
   Placement,
+  PlacementAmbient,
+  PlacementLayer,
   ProjectData,
   ResolvedBackgroundTheme,
   SceneAtTimeResult,
   SceneItem,
+  SfxOneShotType,
   StyleConfig,
+  StyleId,
   TargetLanguage,
   TemplateType,
   TransitionType,
@@ -39,6 +48,42 @@ export function easeInOutQuad(t: number): number {
 export function easeOutExpo(t: number): number {
   const x = clamp(t, 0, 1);
   return x === 1 ? 1 : 1 - Math.pow(2, -10 * x);
+}
+
+export function easeInOutCubic(t: number): number {
+  const x = clamp(t, 0, 1);
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+}
+
+export function easeInOutQuint(t: number): number {
+  const x = clamp(t, 0, 1);
+  return x < 0.5 ? 16 * x * x * x * x * x : 1 - Math.pow(-2 * x + 2, 5) / 2;
+}
+
+export function applyCameraEase(t: number, ease: CameraEase = 'inOutCubic'): number {
+  const x = clamp(t, 0, 1);
+  switch (ease) {
+    case 'inOutQuint':
+      return easeInOutQuint(x);
+    case 'outCubic':
+      return easeOutCubic(x);
+    case 'linear':
+      return x;
+    case 'inOutCubic':
+    default:
+      return easeInOutCubic(x);
+  }
+}
+
+export function springPopScale(elapsedSec: number, durationSec = 0.28, overshoot = 1.12): number {
+  if (elapsedSec <= 0) return 0;
+  const dur = Math.max(0.08, durationSec);
+  const p = clamp(elapsedSec / dur, 0, 1);
+  if (p < 0.65) {
+    return overshoot * easeOutCubic(p / 0.65);
+  }
+  const settle = (p - 0.65) / 0.35;
+  return overshoot + (1 - overshoot) * easeInOutCubic(settle);
 }
 
 export function containsSinhala(text: string): boolean {
@@ -170,6 +215,15 @@ export function resolveBackgroundTheme(
     return 'mountain_sky';
   }
 
+  // Top-down / clean conceptual schematics
+  if (
+    /(top-down|schematic|compass|globe|concept diagram|minimal white|orbit diagram|රූප සටහන)/.test(
+      hay,
+    )
+  ) {
+    return 'minimal_white';
+  }
+
   // Split comparison template or explicit compare keywords
   if (
     scene.template === 'split_comparison' ||
@@ -292,14 +346,21 @@ export function resolveCharacterAnimation(
 
 export function normalizeProject(raw: unknown): ProjectData {
   const input = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-  const validStyleIds = ['clean_vector', 'paper_puppet', 'whiteboard_sketch', 'retro_crt', 'pixel_art'];
+  const validStyleIds: ReadonlyArray<StyleId> = [
+    'clean_vector',
+    'diagram_explainer',
+    'paper_puppet',
+    'whiteboard_sketch',
+    'retro_crt',
+    'pixel_art',
+  ];
   const rawStyleId = typeof input.style_id === 'string' ? input.style_id.trim() : '';
 
   const proj: ProjectData = {
     title:
       typeof input.title === 'string' && input.title.trim() ? input.title : 'Untitled Story',
-    style_id: validStyleIds.includes(rawStyleId)
-      ? (rawStyleId as import('../types/studio').StyleId)
+    style_id: (validStyleIds as readonly string[]).includes(rawStyleId)
+      ? (rawStyleId as StyleId)
       : undefined,
     skill_id:
       typeof input.skill_id === 'string' && input.skill_id.trim()
@@ -384,6 +445,60 @@ export function normalizeProject(raw: unknown): ProjectData {
       ) {
         placement.mouth_state = p.mouth_state;
       }
+
+      const validShotsList: ReadonlyArray<SfxOneShotType> = [
+        'none', 'whoosh', 'thunder', 'hit', 'wood', 'creak', 'splash',
+        'stamp', 'pop', 'tick', 'chime', 'bell', 'hammer', 'gull', 'rise',
+      ];
+      if (p.enter_at !== undefined && Number.isFinite(Number(p.enter_at))) {
+        placement.enter_at = Math.max(0, Number(p.enter_at));
+      }
+      if (p.exit_at !== undefined && Number.isFinite(Number(p.exit_at))) {
+        placement.exit_at = Math.max(0, Number(p.exit_at));
+      }
+      if (
+        Array.isArray(p.anchor_offset) &&
+        p.anchor_offset.length >= 2 &&
+        Number.isFinite(Number(p.anchor_offset[0])) &&
+        Number.isFinite(Number(p.anchor_offset[1]))
+      ) {
+        placement.anchor_offset = [
+          clamp(Number(p.anchor_offset[0]), -0.8, 0.8),
+          clamp(Number(p.anchor_offset[1]), -0.8, 0.8),
+        ];
+      }
+      if (
+        Array.isArray(p.pill_offset) &&
+        p.pill_offset.length >= 2 &&
+        Number.isFinite(Number(p.pill_offset[0])) &&
+        Number.isFinite(Number(p.pill_offset[1]))
+      ) {
+        placement.pill_offset = [Number(p.pill_offset[0]), Number(p.pill_offset[1])];
+      }
+      if (typeof p.callout_color === 'string' && p.callout_color.trim()) {
+        placement.callout_color = p.callout_color.trim();
+      }
+      if (typeof p.sfx === 'string' && (validShotsList as readonly string[]).includes(p.sfx)) {
+        placement.sfx = p.sfx as SfxOneShotType;
+      }
+      if (
+        typeof p.callout_sfx === 'string' &&
+        (validShotsList as readonly string[]).includes(p.callout_sfx)
+      ) {
+        placement.callout_sfx = p.callout_sfx as SfxOneShotType;
+      }
+      if (p.layer === 'background' || p.layer === 'midground' || p.layer === 'foreground') {
+        placement.layer = p.layer as PlacementLayer;
+      }
+      if (
+        p.ambient === 'none' ||
+        p.ambient === 'drift_x' ||
+        p.ambient === 'pulse_glow' ||
+        p.ambient === 'spin' ||
+        p.ambient === 'vibrate'
+      ) {
+        placement.ambient = p.ambient as PlacementAmbient;
+      }
       return placement;
     };
 
@@ -430,6 +545,112 @@ export function normalizeProject(raw: unknown): ProjectData {
       'stamp', 'pop', 'tick', 'chime', 'bell', 'hammer', 'gull', 'rise',
     ];
     const rawShot = typeof s.sfx_hit === 'string' ? s.sfx_hit : undefined;
+    const validEases: ReadonlyArray<CameraEase> = ['inOutCubic', 'inOutQuint', 'outCubic', 'linear'];
+    const camera_keyframes: CameraKeyframe[] | undefined = Array.isArray(s.camera_keyframes)
+      ? s.camera_keyframes
+          .filter((k): k is Record<string, unknown> => Boolean(k && typeof k === 'object'))
+          .map((k) => {
+            const kf: CameraKeyframe = {
+              t: Math.max(0, Number(k.t) || 0),
+              x: clamp(Number(k.x ?? 0.5), 0, 1),
+              y: clamp(Number(k.y ?? 0.5), 0, 1),
+              zoom: clamp(Number(k.zoom ?? 1.0) || 1.0, 0.5, 4.0),
+            };
+            if (typeof k.ease === 'string' && (validEases as readonly string[]).includes(k.ease)) {
+              kf.ease = k.ease as CameraEase;
+            }
+            if (typeof k.sfx === 'string' && validShots.includes(k.sfx)) {
+              kf.sfx = k.sfx as SfxOneShotType;
+            }
+            return kf;
+          })
+          .sort((a, b) => a.t - b.t)
+      : undefined;
+
+    const validOverlayKinds: ReadonlyArray<DiagramOverlayKind> = [
+      'dashed_beam',
+      'dimension_bar',
+      'progress_mask',
+      'angle_arc',
+      'target_reticle',
+      'status_check',
+      'status_error',
+    ];
+    const overlays: DiagramOverlay[] | undefined = Array.isArray(s.overlays)
+      ? s.overlays
+          .filter(
+            (ov): ov is Record<string, unknown> =>
+              Boolean(
+                ov &&
+                  typeof ov === 'object' &&
+                  typeof (ov as Record<string, unknown>).kind === 'string' &&
+                  (validOverlayKinds as readonly string[]).includes(
+                    String((ov as Record<string, unknown>).kind),
+                  ),
+              ),
+          )
+          .map((ov, oIdx) => {
+            const item: DiagramOverlay = {
+              id: typeof ov.id === 'string' && ov.id.trim() ? ov.id.trim() : `ov_${idx}_${oIdx}`,
+              kind: ov.kind as DiagramOverlayKind,
+              x1: clamp(Number(ov.x1 ?? 0.5), 0, 1),
+              y1: clamp(Number(ov.y1 ?? 0.5), 0, 1),
+              enter_at: Math.max(0, Number(ov.enter_at) || 0),
+            };
+            if (ov.x2 !== undefined && Number.isFinite(Number(ov.x2))) {
+              item.x2 = clamp(Number(ov.x2), 0, 1);
+            }
+            if (ov.y2 !== undefined && Number.isFinite(Number(ov.y2))) {
+              item.y2 = clamp(Number(ov.y2), 0, 1);
+            }
+            if (ov.radius !== undefined && Number.isFinite(Number(ov.radius))) {
+              item.radius = clamp(Number(ov.radius), 0.01, 0.5);
+            }
+            if (ov.start_angle_deg !== undefined && Number.isFinite(Number(ov.start_angle_deg))) {
+              item.start_angle_deg = Number(ov.start_angle_deg);
+            }
+            if (ov.end_angle_deg !== undefined && Number.isFinite(Number(ov.end_angle_deg))) {
+              item.end_angle_deg = Number(ov.end_angle_deg);
+            }
+            if (ov.label !== undefined && String(ov.label).trim()) {
+              item.label = String(ov.label);
+            }
+            if (typeof ov.color === 'string' && ov.color.trim()) {
+              item.color = ov.color.trim();
+            }
+            if (Array.isArray(ov.dash)) {
+              const cleanedDash = ov.dash.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n >= 0);
+              if (cleanedDash.length > 0) item.dash = cleanedDash;
+            }
+            if (ov.stroke_width !== undefined && Number.isFinite(Number(ov.stroke_width))) {
+              item.stroke_width = clamp(Number(ov.stroke_width), 1, 60);
+            }
+            if (ov.duration !== undefined && Number.isFinite(Number(ov.duration))) {
+              item.duration = Math.max(0.05, Number(ov.duration));
+            }
+            if (ov.exit_at !== undefined && Number.isFinite(Number(ov.exit_at))) {
+              item.exit_at = Math.max(0, Number(ov.exit_at));
+            }
+            if (typeof ov.sfx === 'string' && validShots.includes(ov.sfx)) {
+              item.sfx = ov.sfx as SfxOneShotType;
+            }
+            return item;
+          })
+      : undefined;
+
+    const transition_target: [number, number] | undefined =
+      Array.isArray(s.transition_target) &&
+      s.transition_target.length >= 2 &&
+      Number.isFinite(Number(s.transition_target[0])) &&
+      Number.isFinite(Number(s.transition_target[1]))
+        ? [clamp(Number(s.transition_target[0]), 0, 1), clamp(Number(s.transition_target[1]), 0, 1)]
+        : undefined;
+
+    const caption_style: CaptionStyleMode | undefined =
+      s.caption_style === 'boxed' || s.caption_style === 'kinetic_minimal'
+        ? s.caption_style
+        : undefined;
+
     const rawCard =
       s.hud_card && typeof s.hud_card === 'object' ? (s.hud_card as Record<string, unknown>) : null;
     const validCardTypes = ['none', 'name_card', 'big_number', 'stamp', 'date_card'];
@@ -457,6 +678,9 @@ export function normalizeProject(raw: unknown): ProjectData {
         typeof s.beat_role === 'string' && s.beat_role.trim() ? s.beat_role.trim() : undefined,
       transition: isValidTransition(rawTransition) ? rawTransition : 'fade',
       camera: isValidCameraFraming(rawCamera) ? rawCamera : 'wide',
+      camera_keyframes: camera_keyframes && camera_keyframes.length > 0 ? camera_keyframes : undefined,
+      show_heading_overlay:
+        typeof s.show_heading_overlay === 'boolean' ? s.show_heading_overlay : undefined,
       background_theme: isValidBackgroundTheme(rawBg) ? rawBg : 'auto',
       palette_mood:
         rawMood && validMoods.includes(rawMood)
@@ -467,6 +691,9 @@ export function normalizeProject(raw: unknown): ProjectData {
           ? (rawWeather as import('../types/studio').WeatherType)
           : undefined,
       hud_card,
+      overlays: overlays && overlays.length > 0 ? overlays : undefined,
+      transition_target,
+      caption_style,
       sfx_bed:
         rawBed && validBeds.includes(rawBed)
           ? (rawBed as import('../types/studio').SfxBedType)
@@ -666,6 +893,261 @@ export function computeCameraTransform(
   }
 }
 
+export interface InterpolatedCameraState {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+/**
+ * Sorts keyframes by t, clamps before/after endpoints, and smoothly interpolates
+ * normalized focal point (x, y) and zoom using the target keyframe's ease curve.
+ */
+export function interpolateCameraKeyframes(
+  keyframes: CameraKeyframe[],
+  localTime: number,
+): InterpolatedCameraState {
+  if (!keyframes || keyframes.length === 0) {
+    return { x: 0.5, y: 0.5, zoom: 1.0 };
+  }
+  const sorted = [...keyframes].sort((a, b) => a.t - b.t);
+  if (sorted.length === 1 || localTime <= sorted[0].t) {
+    return {
+      x: clamp(sorted[0].x, 0, 1),
+      y: clamp(sorted[0].y, 0, 1),
+      zoom: clamp(sorted[0].zoom || 1, 0.5, 4),
+    };
+  }
+  const last = sorted[sorted.length - 1];
+  if (localTime >= last.t) {
+    return {
+      x: clamp(last.x, 0, 1),
+      y: clamp(last.y, 0, 1),
+      zoom: clamp(last.zoom || 1, 0.5, 4),
+    };
+  }
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    if (localTime >= a.t && localTime <= b.t) {
+      const span = Math.max(0.0001, b.t - a.t);
+      const u = applyCameraEase((localTime - a.t) / span, b.ease || a.ease || 'inOutCubic');
+      return {
+        x: clamp(a.x + (b.x - a.x) * u, 0, 1),
+        y: clamp(a.y + (b.y - a.y) * u, 0, 1),
+        zoom: clamp(a.zoom + (b.zoom - a.zoom) * u, 0.5, 4),
+      };
+    }
+  }
+  return { x: 0.5, y: 0.5, zoom: 1.0 };
+}
+
+export interface UnifiedCameraTransform extends CameraTransform {
+  focalX: number;
+  focalY: number;
+  hasKeyframes: boolean;
+}
+
+/**
+ * Computes an un-damped unified world camera transform when `camera_keyframes` exist,
+ * otherwise falls back cleanly to the legacy `scene.camera` framing enum.
+ */
+export function computeKeyframedCameraTransform(
+  scene: Pick<SceneItem, 'camera' | 'camera_keyframes'>,
+  localTime: number,
+  duration: number,
+  width: number,
+  height: number,
+): UnifiedCameraTransform {
+  if (scene.camera_keyframes && scene.camera_keyframes.length > 0) {
+    const kf = interpolateCameraKeyframes(scene.camera_keyframes, localTime);
+    const scale = kf.zoom;
+    const translateX = (0.5 - kf.x) * width * scale;
+    const translateY = (0.5 - kf.y) * height * scale;
+    return {
+      scale,
+      translateX,
+      translateY,
+      focalX: kf.x,
+      focalY: kf.y,
+      hasKeyframes: true,
+    };
+  }
+  const progress = clamp(localTime / Math.max(0.5, duration), 0, 1);
+  const legacy = computeCameraTransform(scene.camera, progress, width, height);
+  return {
+    ...legacy,
+    focalX: 0.5,
+    focalY: 0.5,
+    hasKeyframes: false,
+  };
+}
+
+export interface SceneSfxEvent {
+  id: string;
+  time: number;
+  sfx: Exclude<SfxOneShotType, 'none'>;
+  volume: number;
+}
+
+/**
+ * Builds a deterministic, time-sorted list of subtle micro-SFX cues for a scene
+ * shared identically by live playback and the offline WebM/MP4 audio export mixer.
+ */
+export function collectSceneSfxEvents(scene: SceneItem): SceneSfxEvent[] {
+  const events: SceneSfxEvent[] = [];
+  const dur = Math.max(0.5, scene.duration_sec || 5.0);
+
+  // 1. Placement entrances & callout pops
+  (scene.placements || []).forEach((p, idx) => {
+    const enterAt = clamp(p.enter_at ?? 0, 0, dur);
+    if (p.sfx && p.sfx !== 'none') {
+      events.push({
+        id: `${scene.id}:p:${idx}`,
+        time: enterAt,
+        sfx: p.sfx,
+        volume: 0.17,
+      });
+    } else if (p.label && p.label.trim() && enterAt > 0.05) {
+      events.push({
+        id: `${scene.id}:p:${idx}:label`,
+        time: enterAt,
+        sfx: 'pop',
+        volume: 0.15,
+      });
+    }
+    if (p.label && p.label.trim() && p.callout_sfx && p.callout_sfx !== 'none') {
+      events.push({
+        id: `${scene.id}:p:${idx}:callout`,
+        time: enterAt + 0.06,
+        sfx: p.callout_sfx,
+        volume: 0.15,
+      });
+    }
+  });
+
+  // 2. Camera keyframe moves (explicit sfx or automatic whoosh on big zoom/pan deltas)
+  if (scene.camera_keyframes && scene.camera_keyframes.length > 0) {
+    const sorted = [...scene.camera_keyframes].sort((a, b) => a.t - b.t);
+    sorted.forEach((kf, idx) => {
+      if (idx === 0 && (!kf.sfx || kf.sfx === 'none')) return;
+      const prev = idx > 0 ? sorted[idx - 1] : null;
+      const zoomDelta = prev ? Math.abs(kf.zoom - prev.zoom) : 0;
+      const panDist = prev ? Math.hypot(kf.x - prev.x, kf.y - prev.y) : 0;
+      if (kf.sfx && kf.sfx !== 'none') {
+        events.push({
+          id: `${scene.id}:kf:${idx}`,
+          time: clamp(kf.t, 0, dur),
+          sfx: kf.sfx,
+          volume: 0.18,
+        });
+      } else if (zoomDelta >= 0.35 || panDist >= 0.2) {
+        events.push({
+          id: `${scene.id}:kf:${idx}:auto`,
+          time: clamp(kf.t, 0, dur),
+          sfx: 'whoosh',
+          volume: 0.16,
+        });
+      }
+    });
+  }
+
+  // 3. Diagram overlay reveals
+  (scene.overlays || []).forEach((ov, idx) => {
+    const enterAt = clamp(ov.enter_at ?? 0, 0, dur);
+    if (ov.sfx === 'none') return;
+    let chosen: Exclude<SfxOneShotType, 'none'> = 'tick';
+    let vol = 0.15;
+    if (ov.sfx) {
+      chosen = ov.sfx;
+      vol = chosen === 'chime' || chosen === 'hit' ? 0.21 : 0.17;
+    } else {
+      switch (ov.kind) {
+        case 'status_check':
+          chosen = 'chime';
+          vol = 0.2;
+          break;
+        case 'status_error':
+          chosen = 'hit';
+          vol = 0.22;
+          break;
+        case 'target_reticle':
+          chosen = 'pop';
+          vol = 0.16;
+          break;
+        case 'dashed_beam':
+        case 'dimension_bar':
+        case 'angle_arc':
+        case 'progress_mask':
+        default:
+          chosen = 'tick';
+          vol = 0.14;
+          break;
+      }
+    }
+    events.push({
+      id: `${scene.id}:ov:${ov.id || idx}`,
+      time: enterAt,
+      sfx: chosen,
+      volume: vol,
+    });
+  });
+
+  // 4. HUD card entrance
+  if (scene.hud_card && scene.hud_card.type !== 'none') {
+    const cardTime = clamp(scene.hud_card.at_pct ?? 0.08, 0, 0.7) * dur;
+    const cardSfx: Exclude<SfxOneShotType, 'none'> =
+      scene.hud_card.type === 'big_number' || scene.hud_card.type === 'stamp' ? 'pop' : 'tick';
+    events.push({
+      id: `${scene.id}:hud`,
+      time: cardTime,
+      sfx: cardSfx,
+      volume: 0.16,
+    });
+  }
+
+  return events.sort((a, b) => a.time - b.time);
+}
+
+/**
+ * Splits a list of already-intact whitespace-delimited words into balanced 2–4 word
+ * kinetic subtitle phrases so Sinhala syllables and ligatures are never broken.
+ */
+export function chunkKineticCaptionPhrases(words: string[], maxWords = 4): string[][] {
+  if (words.length === 0) return [];
+  const cap = Math.max(2, Math.min(4, Math.round(maxWords)));
+  if (words.length <= cap) return [words];
+
+  const chunks: string[][] = [];
+  let i = 0;
+  while (i < words.length) {
+    const remaining = words.length - i;
+    if (remaining <= cap) {
+      chunks.push(words.slice(i));
+      break;
+    }
+    if (remaining === cap + 1) {
+      // Avoid a trailing 1-word orphan chunk by balancing into two clean phrases
+      const firstLen = Math.ceil(remaining / 2);
+      chunks.push(words.slice(i, i + firstLen));
+      chunks.push(words.slice(i + firstLen));
+      break;
+    }
+    const take = Math.min(cap, remaining);
+    // Prefer gentle break at sentence punctuation within 2..cap words
+    let bestTake = take;
+    for (let k = 2; k <= take; k++) {
+      if (/[.,!?;:।]$/.test(words[i + k - 1])) {
+        bestTake = k;
+        break;
+      }
+    }
+    chunks.push(words.slice(i, i + bestTake));
+    i += bestTake;
+  }
+  return chunks;
+}
+
 export function getPlacementPathCoords(p: Placement, progress: number) {
   const startX = p.from_x !== undefined && Number.isFinite(p.from_x) ? p.from_x : p.x;
   const startY = p.from_y !== undefined && Number.isFinite(p.from_y) ? p.from_y : p.y;
@@ -827,12 +1309,11 @@ export function computePlacementTransform(
 }
 
 export function buildStrictAIPrompt(
-  styleConfig: StyleConfig,
+  _styleConfig: StyleConfig,
   topic: string,
   durationSec: number,
   targetLanguage: TargetLanguage = 'en',
 ) {
-  const pal = styleConfig.palette;
   const pacing = computeDurationPacing(durationSec, targetLanguage);
   const languageRule =
     targetLanguage === 'si'
@@ -844,24 +1325,33 @@ export function buildStrictAIPrompt(
 - Write all viewer-facing text in clear, evocative, spoken-style English.
 - Pace English narration naturally at ~${pacing.wordsPerSecond} words/sec (approx. ${pacing.wordsPerScene} words per scene, ~${pacing.totalWords} words total).`;
 
-  const systemPrompt = `You are a visual storytelling director and 2D flat-vector animator.
-Design a FREEFORM, CONTINUOUS VISUAL STORY — NOT a rigid slide deck or fixed template formula (do NOT use title_hook, step_timeline, split_comparison, or metric_counter slides).
+  const systemPrompt = `You are a high-retention 2D motion-graphics diagram explainer director and flat-vector animator.
+Design a FREEFORM, CONTINUOUS VISUAL DIAGRAM STORY — NOT a rigid slide deck or fixed template formula (do NOT use title_hook, step_timeline, split_comparison, or metric_counter slides).
 Return ONLY valid JSON (no markdown fences, no commentary) matching this exact schema:
 {
   "title": "Short evocative story title",
+  "style_id": "diagram_explainer",
   "target_duration_sec": ${pacing.targetDurationSec},
   "assets": {
-    "asset_key_snake_case": "<circle .../><rect .../><path .../>"
+    "asset_key_snake_case": "<g stroke='#1E2024' stroke-width='4' stroke-linejoin='round' stroke-linecap='round'><rect .../><circle .../><path .../></g>"
   },
   "scenes": [
     {
       "id": "sc_1",
       "template": "story_beat",
       "beat_role": "Opening Moment | Developing Situation | Turning Point | Mechanism | Climax | Outcome | Takeaway",
+      "show_heading_overlay": false,
       "transition": "cut | fade | pan_left | zoom_through",
+      "transition_target": [0.5, 0.5],
       "camera": "wide | medium | close_up | pan_left | pan_right | slow_zoom_in",
-      "background_theme": "clean_studio | mountain_sky | tunnel_rock | surveying_grid | comparison_backdrop",
-      "heading": "Optional minimal 0-5 word beat title (leave empty string when pure visual action is stronger)",
+      "camera_keyframes": [
+        { "t": 0, "x": 0.5, "y": 0.5, "zoom": 1.0, "ease": "inOutCubic" },
+        { "t": 2.2, "x": 0.42, "y": 0.54, "zoom": 1.65, "ease": "inOutCubic", "sfx": "whoosh" },
+        { "t": 4.8, "x": 0.5, "y": 0.5, "zoom": 1.0, "ease": "inOutCubic" }
+      ],
+      "background_theme": "mountain_sky | surveying_grid | tunnel_rock | minimal_white | comparison_backdrop",
+      "caption_style": "kinetic_minimal",
+      "heading": "",
       "narration": "Natural spoken story narration timed for this beat.",
       "duration_sec": ${pacing.avgSceneSec},
       "placements": [
@@ -872,40 +1362,79 @@ Return ONLY valid JSON (no markdown fences, no commentary) matching this exact s
           "to_x": 0.72,
           "to_y": 0.58,
           "scale": 1.0,
+          "layer": "background | midground | foreground",
+          "ambient": "none | drift_x | pulse_glow | spin | vibrate",
+          "enter_at": 0,
+          "exit_at": 4.5,
           "action": "walk | point_inspect | stand_idle | drill_bore | operate_steady | laser_sweep | pulse_ping | orbit_float | static | fade_in | zoom_in",
-          "label": "Optional minimal 1-2 word callout (prefer empty string unless essential)",
+          "label": "1-3 word callout (or empty string)",
+          "anchor_offset": [0, -0.34],
+          "pill_offset": [40, -120],
+          "callout_color": "#F5A623",
+          "sfx": "pop",
+          "callout_sfx": "pop",
           "target_asset_id": "Optional prism/target asset_id when action is laser_sweep"
         }
-      ]
+      ],
+      "overlays": [
+        {
+          "id": "ov_1",
+          "kind": "dashed_beam | dimension_bar | progress_mask | angle_arc | target_reticle | status_check | status_error",
+          "x1": 0.28,
+          "y1": 0.5,
+          "x2": 0.74,
+          "y2": 0.5,
+          "radius": 0.06,
+          "start_angle_deg": -20,
+          "end_angle_deg": 5,
+          "label": "1°",
+          "color": "#F5A623",
+          "enter_at": 0.9,
+          "duration": 0.6,
+          "sfx": "tick"
+        }
+      ],
+      "hud_card": {
+        "type": "none | big_number | date_card | name_card | stamp",
+        "title": "57",
+        "subtitle": "KM SPAN",
+        "from_value": 0,
+        "to_value": 57,
+        "suffix": " km",
+        "at_pct": 0.15
+      }
     }
   ]
 }
 
 ${languageRule}
 
-STRICT NARRATIVE ARC & CONTINUITY RULES:
-1. Build an ORGANIC VISUAL STORY ARC tailored uniquely to this topic (for example: Opening Moment or Mystery → Developing Situation / Process → Turning Point / Mechanism → Climax / Outcome → Takeaway). Vary beat order, pacing, and visual surprises so every video feels distinct and cinematic rather than repeating a template formula.
-2. Carry the SAME characters, machines, and environments naturally across consecutive scenes. Reuse asset keys from "assets" so viewers follow a continuous world.
-3. Keep each scene visually clean and full-bleed: match "background_theme" to the physical setting, keep on-screen text minimal (0-5 word heading or empty string, minimal labels), and let physical motion carry the explanation.
-4. Vary "camera" framing ("wide", "medium", "close_up", "pan_left", "pan_right", "slow_zoom_in") and "transition" ("cut", "fade", "pan_left", "zoom_through") between beats for cinematic rhythm. Avoid repeating the exact same camera shot three times in a row.
+STRICT MOTION-GRAPHICS & DIAGRAM CRAFT RULES:
+1. UNIFIED DARK-STROKE SVG GRAMMAR: Every foreground SVG asset in "assets" MUST use rounded dark outlines: stroke="#1E2024" stroke-width="4" stroke-linejoin="round" stroke-linecap="round", clean muted flat fills, and multi-part silhouettes (hardhats + reflective vest stripes, tripod legs + scope + lens, rock strata lines). Never emit unstroked geometric blobs.
+2. PACING RULE (NO DEAD FRAMES > 2.5s): Every beat MUST trigger at least one visual change at least every 2.5 seconds (a camera_keyframes move, an enter_at placement/callout reveal, a DiagramOverlay draw, or a hud_card update).
+3. CAMERA RHYTHM RULE: Any scene longer than 3 seconds MUST include "camera_keyframes": establish wide (zoom: 1.0) → smoothly zoom & pan to active subject (zoom: 1.5–2.2) → pull back (zoom: 1.0).
+4. BACKGROUND VARIETY RULE: Never repeat the same "background_theme" for more than 2 consecutive scenes. Switch purposefully: "mountain_sky" (outdoors), "surveying_grid" (numbers, angles, precision comparisons), "tunnel_rock" (dark subterranean cutaways), "minimal_white" (top-down diagrams, compasses, globe comparisons).
+5. CLEAN CANVAS RULE: Set "show_heading_overlay": false on "story_beat" scenes and leave "heading" empty unless essential. Communicate concepts visually with 1–2 concise label callout pills (1–3 words) positioned via "anchor_offset" and "pill_offset" so they never collide or cover subjects.
+6. PROGRESSIVE VISUAL EXPLANATION: Use "overlays" (dashed_beam, dimension_bar, progress_mask, angle_arc, target_reticle, status_check, status_error) with staggered "enter_at" times synced directly to narration beats. Use "transition_target" on "zoom_through" portal cuts.
+7. MICRO-SFX DISCIPLINE: Assign subtle contextual "sfx" cues ("pop", "whoosh", "tick", "chime", "hit") to key placements, camera zooms, and overlay reveals.
+8. NARRATIVE ARC & CONTINUITY: Build an organic visual story arc tailored to this topic and reuse asset keys across consecutive scenes so characters and tools persist through the explanation.
 
 STRICT DURATION & PACING RULES:
-5. Target total runtime is EXACTLY ${pacing.targetDurationSec} seconds.
-6. Generate between ${pacing.minScenes} and ${pacing.maxScenes} visual story beats (recommended: ${pacing.recommendedScenes} beats, averaging ~${pacing.avgSceneSec}s each, varying short punchy beats with longer explanatory beats).
-7. Total spoken narration across all scenes MUST be approximately ${pacing.totalWords} words so it reads comfortably in ${pacing.targetDurationSec} seconds.
-8. The EXACT mathematical sum of scenes[].duration_sec MUST equal ${pacing.targetDurationSec} seconds (within ±1.0s).
+9. Target total runtime is EXACTLY ${pacing.targetDurationSec} seconds.
+10. Generate between ${pacing.minScenes} and ${pacing.maxScenes} visual story beats (recommended: ${pacing.recommendedScenes} beats, averaging ~${pacing.avgSceneSec}s each).
+11. Total spoken narration across all scenes MUST be approximately ${pacing.totalWords} words so it reads comfortably in ${pacing.targetDurationSec} seconds.
+12. The EXACT mathematical sum of scenes[].duration_sec MUST equal ${pacing.targetDurationSec} seconds (within ±1.0s).
 
-SVG & CHARACTER-MATCHED PATH MOTION RULES:
-9. Every SVG in "assets" MUST contain clean flat-vector primitives (<circle>, <rect>, <path>, <polygon>, <ellipse>, <line>) inside a 0 0 200 200 viewBox using palette colors: primary=${pal.primary}, secondary=${pal.secondary}, accent=${pal.accent}, danger=${pal.danger}, surface=${pal.surface}, text=${pal.text_primary}.
-10. For every placement, explicitly pick "action", "from_x", "from_y", "to_x", and "to_y" based on what that asset is physically doing in the narration:
-   - People (engineer, worker, surveyor): "walk" (different from_x/to_x along path), "point_inspect", or "stand_idle" — NEVER spinning, floating, or flying.
-   - Machines & Tools (TBM, drill, excavator): "drill_bore" (advancing toward target face) or "operate_steady".
-   - Optical / Signal Devices (Total Station, Prism, Satellite): "laser_sweep" (include "target_asset_id"), "pulse_ping", or "orbit_float" (satellites only).
-   - Static Structures (mountain, building, tunnel wall, arch): firmly anchored with identical from_x/to_x and from_y/to_y using "static", "fade_in", or "zoom_in" — NEVER bouncing or sliding.
-11. Keep placements inside safe 9:16 margins (x between 0.16 and 0.84, y between 0.34 and 0.68 so subtle headings at top and captions at bottom remain clear).`;
+CHARACTER-MATCHED PATH MOTION RULES:
+13. Explicitly pick "action", "from_x", "from_y", "to_x", and "to_y" matching what the asset physically does:
+    - People (engineer, worker, surveyor): "walk", "point_inspect", or "stand_idle" — NEVER spinning or flying.
+    - Machines & Tools (TBM, drill, excavator): "drill_bore" (advancing toward target face) or "operate_steady".
+    - Optical / Signal Devices (Total Station, Prism, Satellite): "laser_sweep" (include "target_asset_id"), "pulse_ping", or "orbit_float".
+    - Static Structures (mountain, building, tunnel wall, portal): anchored with identical from_x/to_x and from_y/to_y using "static", "fade_in", or "zoom_in".
+14. Keep placements inside safe margins (x between 0.16 and 0.84, y between 0.30 and 0.68 so kinetic captions at bottom remain completely clear).`;
 
   const langLabel = targetLanguage === 'si' ? ' in Sinhala (සිංහල)' : ' in English';
-  const userPrompt = `Create a ${pacing.targetDurationSec}-second vertical 9:16 freeform flat-vector visual story${langLabel} about: "${topic}". Use ${pacing.minScenes}–${pacing.maxScenes} varied story_beat scenes (~${pacing.totalWords} total spoken words) whose duration_sec values sum to ${pacing.targetDurationSec} seconds.`;
+  const userPrompt = `Create a ${pacing.targetDurationSec}-second vertical 9:16 motion-graphics diagram explainer${langLabel} about: "${topic}". Use ${pacing.minScenes}–${pacing.maxScenes} varied story_beat scenes (~${pacing.totalWords} total spoken words) whose duration_sec values sum to ${pacing.targetDurationSec} seconds.`;
   return { systemPrompt, userPrompt };
 }
 

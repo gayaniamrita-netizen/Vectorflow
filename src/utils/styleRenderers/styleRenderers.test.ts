@@ -12,20 +12,22 @@ import {
 import { normalizeStyleId, STYLE_OPTIONS } from './index';
 import { normalizeProject } from '../studioLogic';
 
-test('STYLE_OPTIONS registers all five visually distinct styles', () => {
+test('STYLE_OPTIONS registers all six visually distinct styles', () => {
   const ids = STYLE_OPTIONS.map((o) => o.id);
   assert.deepEqual(ids, [
     'clean_vector',
+    'diagram_explainer',
     'paper_puppet',
     'whiteboard_sketch',
     'retro_crt',
     'pixel_art',
   ]);
   const uniqueSwatches = new Set(STYLE_OPTIONS.map((o) => `${o.swatchBg}:${o.swatchAccent}`));
-  assert.equal(uniqueSwatches.size, 5);
+  assert.equal(uniqueSwatches.size, 6);
 });
 
 test('normalizeStyleId validates known style IDs and defaults cleanly to clean_vector', () => {
+  assert.equal(normalizeStyleId('diagram_explainer'), 'diagram_explainer');
   assert.equal(normalizeStyleId('paper_puppet'), 'paper_puppet');
   assert.equal(normalizeStyleId('WHITEBOARD_SKETCH'), 'whiteboard_sketch');
   assert.equal(normalizeStyleId('retro_crt'), 'retro_crt');

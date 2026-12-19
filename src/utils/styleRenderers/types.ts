@@ -33,6 +33,15 @@ export const STYLE_OPTIONS: ReadonlyArray<StyleOptionMeta> = [
     swatchInk: '#f8fafc',
   },
   {
+    id: 'diagram_explainer',
+    label: 'Diagram Explainer',
+    shortLabel: 'Diagram',
+    description: 'Dark-outlined flat vector rigs, daylight/graph-paper/cutaway sets, leader-line callouts, overlays, and kinetic subtitles.',
+    swatchBg: '#FFFFFF',
+    swatchAccent: '#F5A623',
+    swatchInk: '#111827',
+  },
+  {
     id: 'paper_puppet',
     label: 'Paper Puppet',
     shortLabel: 'Puppet',

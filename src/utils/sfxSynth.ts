@@ -1,4 +1,5 @@
-import type { SfxBedType, SfxOneShotType } from '../types/studio';
+import type { SceneItem, SfxBedType, SfxOneShotType } from '../types/studio';
+import { collectSceneSfxEvents } from './studioLogic';
 
 /**
  * Pure Web Audio API synthesizer ported from puppetcast/scripts/sfx.py.
@@ -38,15 +39,18 @@ function createNoiseBuffer(ctx: AudioContext, durationSec: number): AudioBuffer 
   return buffer;
 }
 
-export function playSfxOneShot(kind: SfxOneShotType, volume = 0.28): void {
+function triggerOneShotOnContext(
+  ctx: AudioContext,
+  dest: AudioNode,
+  kind: SfxOneShotType,
+  volume: number,
+  whenSec: number,
+): void {
   if (!kind || kind === 'none') return;
-  const ctx = getAudioContext();
-  if (!ctx) return;
-
-  const now = ctx.currentTime;
+  const now = Math.max(ctx.currentTime, whenSec);
   const master = ctx.createGain();
   master.gain.setValueAtTime(volume, now);
-  master.connect(ctx.destination);
+  master.connect(dest);
 
   if (kind === 'whoosh') {
     const src = ctx.createBufferSource();
@@ -231,6 +235,45 @@ export function playSfxOneShot(kind: SfxOneShotType, volume = 0.28): void {
   src.connect(bp).connect(g).connect(master);
   src.start(now);
   src.stop(now + 1.4);
+}
+
+export function playSfxOneShot(kind: SfxOneShotType, volume = 0.28): void {
+  if (!kind || kind === 'none') return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  triggerOneShotOnContext(ctx, ctx.destination, kind, volume, ctx.currentTime);
+}
+
+/**
+ * Schedules every scene's sfx_hit and event-driven micro-SFX (placements,
+ * camera moves, DiagramOverlay reveals, HUD badges) onto an export AudioContext
+ * destination so exported videos stay identically synced with live playback.
+ */
+export function scheduleSfxEventsOffline(
+  ctx: AudioContext,
+  dest: AudioNode,
+  scenes: SceneItem[],
+  startOffsetSec?: number,
+): number {
+  const baseTime = startOffsetSec ?? ctx.currentTime + 0.02;
+  let elapsed = 0;
+  let scheduledCount = 0;
+
+  for (const scene of scenes) {
+    const dur = Math.max(0.5, scene.duration_sec || 5.0);
+    if (scene.sfx_hit && scene.sfx_hit !== 'none') {
+      triggerOneShotOnContext(ctx, dest, scene.sfx_hit, 0.22, baseTime + elapsed);
+      scheduledCount += 1;
+    }
+    const events = collectSceneSfxEvents(scene);
+    for (const ev of events) {
+      triggerOneShotOnContext(ctx, dest, ev.sfx, ev.volume, baseTime + elapsed + ev.time);
+      scheduledCount += 1;
+    }
+    elapsed += dur;
+  }
+
+  return scheduledCount;
 }
 
 export function stopSfxBed(): void {

@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import {
   buildFullScriptText,
   buildStrictAIPrompt,
+  chunkKineticCaptionPhrases,
   clamp,
   classifyAssetCategory,
+  collectSceneSfxEvents,
   computeCameraTransform,
   computeDurationPacing,
+  computeKeyframedCameraTransform,
   computePlacementTransform,
   containsSinhala,
   easeOutCubic,
@@ -21,6 +24,7 @@ import {
   getSceneAtTime,
   getSceneStartTime,
   getTotalDuration,
+  interpolateCameraKeyframes,
   matchScenesToAudioDuration,
   normalizeProject,
   normalizeSvgMarkup,
@@ -397,3 +401,185 @@ test('filterVoicesByLanguage returns matching voices or falls back cleanly', () 
   assert.equal(noSi.matched.length, 1);
 });
 
+test('normalizeProject stays backward-compatible with legacy scenes and preserves diagram_explainer fields', () => {
+  const legacyOnly = normalizeProject({
+    title: 'Minimal Legacy',
+    assets: { dot: '<circle cx="100" cy="100" r="10"/>' },
+    scenes: [
+      {
+        id: 'old_1',
+        heading: 'Old Heading',
+        narration: 'Simple legacy narration.',
+        duration_sec: 4,
+        placements: [{ asset_id: 'dot', x: 0.5, y: 0.5, scale: 1, animation: 'static', label: '' }],
+      },
+    ],
+  });
+  assert.equal(legacyOnly.scenes[0].overlays, undefined);
+  assert.equal(legacyOnly.scenes[0].camera_keyframes, undefined);
+
+  const modern = normalizeProject({
+    title: 'Diagram Test',
+    style_id: 'diagram_explainer',
+    assets: { rig: '<rect x="50" y="50" width="100" height="100"/>' },
+    scenes: [
+      {
+        id: 'd1',
+        template: 'story_beat',
+        background_theme: 'minimal_white',
+        heading: 'Clean',
+        narration: 'Testing modern explainer fields.',
+        duration_sec: 6,
+        show_heading_overlay: false,
+        caption_style: 'kinetic_minimal',
+        transition_target: [0.72, 0.41],
+        camera_keyframes: [
+          { t: 4, x: 0.7, y: 0.4, zoom: 1.8, ease: 'inOutQuint', sfx: 'whoosh' },
+          { t: 0, x: 0.5, y: 0.5, zoom: 1.0, ease: 'linear' },
+        ],
+        placements: [
+          {
+            asset_id: 'rig',
+            x: 0.4,
+            y: 0.6,
+            scale: 1,
+            animation: 'static',
+            label: 'Total Station',
+            enter_at: 0.5,
+            exit_at: 5.0,
+            anchor_offset: [10, -20],
+            pill_offset: [60, -80],
+            callout_color: '#F5A623',
+            sfx: 'pop',
+            callout_sfx: 'tick',
+            layer: 'foreground',
+            ambient: 'pulse_glow',
+          },
+        ],
+        overlays: [
+          {
+            id: 'ov1',
+            kind: 'dashed_beam',
+            x1: 0.2,
+            y1: 0.6,
+            x2: 0.8,
+            y2: 0.3,
+            enter_at: 1.2,
+            duration: 0.8,
+            label: 'Laser',
+            color: '#DC2626',
+          },
+        ],
+      },
+    ],
+  });
+
+  assert.equal(modern.style_id, 'diagram_explainer');
+  const s = modern.scenes[0];
+  assert.equal(s.background_theme, 'minimal_white');
+  assert.equal(s.show_heading_overlay, false);
+  assert.equal(s.caption_style, 'kinetic_minimal');
+  assert.deepEqual(s.transition_target, [0.72, 0.41]);
+  assert.equal(s.camera_keyframes?.[0].t, 0);
+  assert.equal(s.camera_keyframes?.[1].t, 4);
+  assert.equal(s.placements[0].layer, 'foreground');
+  assert.equal(s.placements[0].ambient, 'pulse_glow');
+  assert.equal(s.placements[0].enter_at, 0.5);
+  assert.equal(s.placements[0].exit_at, 5.0);
+  assert.equal(s.placements[0].callout_sfx, 'tick');
+  assert.equal(s.overlays?.length, 1);
+  assert.equal(s.overlays?.[0].kind, 'dashed_beam');
+});
+
+test('interpolateCameraKeyframes and computeKeyframedCameraTransform sort, clamp, and ease cleanly', () => {
+  const kfs = [
+    { t: 4, x: 0.8, y: 0.2, zoom: 2.0, ease: 'inOutCubic' as const },
+    { t: 0, x: 0.2, y: 0.8, zoom: 1.0, ease: 'linear' as const },
+  ];
+  assert.deepEqual(interpolateCameraKeyframes(kfs, -1), { x: 0.2, y: 0.8, zoom: 1.0 });
+  assert.deepEqual(interpolateCameraKeyframes(kfs, 10), { x: 0.8, y: 0.2, zoom: 2.0 });
+  const mid = interpolateCameraKeyframes(kfs, 2);
+  assert.ok(Math.abs(mid.x - 0.5) < 0.001);
+  assert.ok(Math.abs(mid.y - 0.5) < 0.001);
+  assert.ok(Math.abs(mid.zoom - 1.5) < 0.001);
+
+  const cam = computeKeyframedCameraTransform(
+    { camera: 'wide', camera_keyframes: kfs },
+    4,
+    5,
+    1080,
+    1920,
+  );
+  assert.equal(cam.hasKeyframes, true);
+  assert.equal(cam.scale, 2.0);
+  assert.ok(cam.translateX < 0);
+  assert.ok(cam.translateY > 0);
+});
+
+test('collectSceneSfxEvents builds sorted, subtle micro-SFX cues for placements, camera, overlays, and hud_card', () => {
+  const events = collectSceneSfxEvents({
+    ...DEFAULT_PROJECT.scenes[0],
+    id: 'sc_sfx',
+    template: 'story_beat',
+    heading: 'SFX',
+    narration: 'Cue test.',
+    duration_sec: 6,
+    placements: [
+      {
+        asset_id: 'a',
+        x: 0.5,
+        y: 0.5,
+        scale: 1,
+        animation: 'static',
+        label: 'Beacon',
+        enter_at: 1.0,
+        sfx: 'pop',
+        callout_sfx: 'tick',
+      },
+    ],
+    camera_keyframes: [
+      { t: 0, x: 0.5, y: 0.5, zoom: 1.0 },
+      { t: 2.0, x: 0.8, y: 0.4, zoom: 1.6 },
+    ],
+    overlays: [
+      { id: 'ov_ok', kind: 'status_check', x1: 0.5, y1: 0.5, enter_at: 3.5 },
+      { id: 'ov_err', kind: 'status_error', x1: 0.3, y1: 0.5, enter_at: 4.5 },
+    ],
+    hud_card: { type: 'big_number', title: 'Length', from_value: 0, to_value: 57, suffix: ' km', at_pct: 0.1 },
+  });
+
+  assert.ok(events.length >= 5);
+  for (let i = 1; i < events.length; i++) {
+    assert.ok(events[i].time >= events[i - 1].time);
+  }
+  assert.ok(events.every((e) => e.volume >= 0.14 && e.volume <= 0.22));
+  assert.ok(events.some((e) => e.sfx === 'whoosh'));
+  assert.ok(events.some((e) => e.sfx === 'chime'));
+  assert.ok(events.some((e) => e.sfx === 'hit'));
+});
+
+test('chunkKineticCaptionPhrases balances 2-4 word phrases and preserves Sinhala combining words intact', () => {
+  const siWords = splitCaptionWords('ශ්‍රී ලංකාවේ උමං මාර්ග මිනුම්කරණය සඳහා');
+  const phrases = chunkKineticCaptionPhrases(siWords, 4);
+  assert.deepEqual(phrases.flat(), siWords);
+  assert.ok(phrases.every((ph) => ph.length >= 2 && ph.length <= 4));
+
+  const enFive = chunkKineticCaptionPhrases(['Two', 'teams', 'start', 'digging', 'now'], 4);
+  assert.deepEqual(enFive, [
+    ['Two', 'teams', 'start'],
+    ['digging', 'now'],
+  ]);
+});
+
+test('resolveBackgroundTheme supports explicit minimal_white override', () => {
+  assert.equal(
+    resolveBackgroundTheme({
+      background_theme: 'minimal_white',
+      template: 'story_beat',
+      heading: 'Underground Tunnel',
+      subtext: '',
+      narration: 'Rock boring',
+    }),
+    'minimal_white',
+  );
+});

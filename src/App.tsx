@@ -38,6 +38,7 @@ import {
 } from './utils/defaults';
 import {
   clamp,
+  collectSceneSfxEvents,
   downloadJsonFile,
   fitScenesToTargetDuration,
   formatTime,
@@ -51,7 +52,12 @@ import {
   saveJsonStorage,
 } from './utils/studioLogic';
 import { BUILTIN_SKILLS, generatePuppetcastOfflineProject } from './utils/skills';
-import { playSfxOneShot, startSfxBed, stopSfxBed } from './utils/sfxSynth';
+import {
+  playSfxOneShot,
+  scheduleSfxEventsOffline,
+  startSfxBed,
+  stopSfxBed,
+} from './utils/sfxSynth';
 import { renderFrameAtTime, syncSvgCache, type SvgCacheEntry } from './utils/canvasRenderer';
 import { normalizeStyleId, STYLE_OPTIONS } from './utils/styleRenderers';
 import { SceneListPanel } from './components/SceneListPanel';
@@ -145,6 +151,7 @@ export default function App() {
   const voiceoverRef = useRef<VoiceoverSettings>(voiceoverSettings);
   const lastSpokenSceneIdxRef = useRef<number>(-1);
   const lastSfxSceneIdxRef = useRef<number>(-1);
+  const triggeredSfxRef = useRef<Set<string>>(new Set());
   const sfxEnabledRef = useRef<boolean>(sfxEnabled);
 
   const [exportState, setExportState] = useState({
@@ -342,15 +349,24 @@ export default function App() {
     }
   }, []);
 
-  const triggerSceneSfx = useCallback((sceneIdx: number) => {
+  const triggerSceneSfx = useCallback((sceneIdx: number, localTime: number) => {
     if (!sfxEnabledRef.current) return;
-    if (lastSfxSceneIdxRef.current === sceneIdx) return;
-    lastSfxSceneIdxRef.current = sceneIdx;
     const sc = projectRef.current.scenes[sceneIdx];
     if (!sc) return;
-    startSfxBed(sc.sfx_bed || 'none', 0.06);
-    if (sc.sfx_hit && sc.sfx_hit !== 'none') {
-      playSfxOneShot(sc.sfx_hit, 0.22);
+    if (lastSfxSceneIdxRef.current !== sceneIdx) {
+      triggeredSfxRef.current.clear();
+      lastSfxSceneIdxRef.current = sceneIdx;
+      startSfxBed(sc.sfx_bed || 'none', 0.06);
+      if (sc.sfx_hit && sc.sfx_hit !== 'none') {
+        playSfxOneShot(sc.sfx_hit, 0.22);
+      }
+    }
+    const events = collectSceneSfxEvents(sc);
+    for (const ev of events) {
+      if (localTime >= ev.time && !triggeredSfxRef.current.has(ev.id)) {
+        triggeredSfxRef.current.add(ev.id);
+        playSfxOneShot(ev.sfx, ev.volume);
+      }
     }
   }, []);
 
@@ -368,6 +384,7 @@ export default function App() {
     cancelBrowserSpeech();
     stopSfxBed();
     lastSfxSceneIdxRef.current = -1;
+    triggeredSfxRef.current.clear();
   }, [cancelBrowserSpeech]);
 
   const seekTo = useCallback(
@@ -376,6 +393,8 @@ export default function App() {
       const nextTime = clamp(timeSec, 0, total);
       timeRef.current = nextTime;
       setCurrentTime(nextTime);
+      lastSfxSceneIdxRef.current = -1;
+      triggeredSfxRef.current.clear();
       if (audioElementRef.current) {
         audioElementRef.current.currentTime = Math.min(
           nextTime,
@@ -415,7 +434,7 @@ export default function App() {
       if (info) {
         setSelectedSceneIndex((prev) => (prev === info.index ? prev : info.index));
         speakSceneIfEnabled(info.index);
-        triggerSceneSfx(info.index);
+        triggerSceneSfx(info.index, info.localTime);
       }
 
       rafRef.current = requestAnimationFrame(tick);
@@ -433,6 +452,7 @@ export default function App() {
     lastTsRef.current = null;
     lastSpokenSceneIdxRef.current = -1;
     lastSfxSceneIdxRef.current = -1;
+    triggeredSfxRef.current.clear();
     const info = getSceneAtTime(projectRef.current.scenes, timeRef.current);
     const audio = audioElementRef.current;
     if (audio) {
@@ -444,7 +464,7 @@ export default function App() {
     } else if (info) {
       speakSceneIfEnabled(info.index);
     }
-    if (info) triggerSceneSfx(info.index);
+    if (info) triggerSceneSfx(info.index, info.localTime);
     rafRef.current = requestAnimationFrame(tick);
   }, [seekTo, speakSceneIfEnabled, tick, triggerSceneSfx]);
 
@@ -838,18 +858,30 @@ export default function App() {
       const canvasStream = canvas.captureStream(fps);
       const tracks = [...canvasStream.getVideoTracks()];
 
-      if (audioBufferRef.current) {
-        setExportState({ open: true, progressPct: 0, statusText: 'Decoding audio track...' });
+      const hasSfxToMix =
+        sfxEnabledRef.current &&
+        projectRef.current.scenes.some(
+          (sc) =>
+            (sc.sfx_hit && sc.sfx_hit !== 'none') || collectSceneSfxEvents(sc).length > 0,
+        );
+      let exportAudioDest: MediaStreamAudioDestinationNode | null = null;
+
+      if (audioBufferRef.current || hasSfxToMix) {
         const AudioCtx =
           window.AudioContext ||
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         exportAudioCtx = new AudioCtx();
-        const decodedBuffer = await exportAudioCtx.decodeAudioData(audioBufferRef.current.slice(0));
-        const dest = exportAudioCtx.createMediaStreamDestination();
-        audioSource = exportAudioCtx.createBufferSource();
-        audioSource.buffer = decodedBuffer;
-        audioSource.connect(dest);
-        tracks.push(...dest.stream.getAudioTracks());
+        exportAudioDest = exportAudioCtx.createMediaStreamDestination();
+        if (audioBufferRef.current) {
+          setExportState({ open: true, progressPct: 0, statusText: 'Decoding audio track...' });
+          const decodedBuffer = await exportAudioCtx.decodeAudioData(
+            audioBufferRef.current.slice(0),
+          );
+          audioSource = exportAudioCtx.createBufferSource();
+          audioSource.buffer = decodedBuffer;
+          audioSource.connect(exportAudioDest);
+        }
+        tracks.push(...exportAudioDest.stream.getAudioTracks());
       }
 
       mediaStream = new MediaStream(tracks);
@@ -875,7 +907,18 @@ export default function App() {
       });
 
       recorder.start(250);
+      if (exportAudioCtx && exportAudioCtx.state === 'suspended') {
+        await exportAudioCtx.resume().catch(() => {});
+      }
       if (audioSource) audioSource.start(0);
+      if (exportAudioCtx && exportAudioDest && hasSfxToMix) {
+        scheduleSfxEventsOffline(
+          exportAudioCtx,
+          exportAudioDest,
+          projectRef.current.scenes,
+          exportAudioCtx.currentTime + 0.04,
+        );
+      }
 
       const frameDurationMs = 1000 / fps;
       const startWallMs = performance.now();

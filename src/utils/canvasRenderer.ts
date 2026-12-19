@@ -1,4 +1,5 @@
 import type {
+  DiagramOverlay,
   Placement,
   ProjectData,
   ResolvedBackgroundTheme,
@@ -6,10 +7,11 @@ import type {
   StyleConfig,
   StyleId,
 } from '../types/studio';
-import { DEFAULT_STYLE } from './defaults';
+import { DEFAULT_STYLE, DIAGRAM_EXPLAINER_STYLE } from './defaults';
 import {
+  chunkKineticCaptionPhrases,
   clamp,
-  computeCameraTransform,
+  computeKeyframedCameraTransform,
   computePlacementTransform,
   containsSinhala,
   easeInOutQuad,
@@ -20,6 +22,7 @@ import {
   normalizeSvgMarkup,
   resolveBackgroundTheme,
   splitCaptionWords,
+  springPopScale,
 } from './studioLogic';
 import {
   createStyleRenderersRegistry,
@@ -311,23 +314,82 @@ function drawPlacementAsset(
   duration: number,
   overrideCenter: { x: number; y: number } | null = null,
 ): PlacementRenderResult {
-  const tf = computePlacementTransform(p, localTime, duration);
+  const enterAt = p.enter_at ?? 0;
+  const exitAt = p.exit_at;
+  const effectiveLocal = localTime - enterAt;
+  if (effectiveLocal < -0.001) {
+    const metrics = getAspectSafeMetrics(W, H);
+    const mapped = overrideCenter ? overrideCenter : mapPlacementToStage(p.x, p.y, metrics);
+    return { cx: mapped.x, cy: mapped.y, size: 0, alpha: 0, dirX: 1, isMoving: false };
+  }
+
+  let exitFactor = 1;
+  if (exitAt !== undefined && localTime > exitAt) {
+    exitFactor = clamp(1 - (localTime - exitAt) / 0.28, 0, 1);
+  }
+  if (exitFactor <= 0.001) {
+    const metrics = getAspectSafeMetrics(W, H);
+    const mapped = overrideCenter ? overrideCenter : mapPlacementToStage(p.x, p.y, metrics);
+    return { cx: mapped.x, cy: mapped.y, size: 0, alpha: 0, dirX: 1, isMoving: false };
+  }
+
+  const tf = computePlacementTransform(p, Math.max(0, effectiveLocal), duration);
   const metrics = getAspectSafeMetrics(W, H);
   const mapped = overrideCenter ? overrideCenter : mapPlacementToStage(tf.baseXNorm, tf.baseYNorm, metrics);
-  const cx = mapped.x + tf.offsetX;
-  const cy = mapped.y + tf.offsetY;
-  const size = metrics.assetBaseSize * (p.scale || 1) * tf.animScale;
+
+  // Ambient continuous motion loops (run even during paused narration)
+  let ambX = 0;
+  let ambY = 0;
+  let ambRot = 0;
+  let ambScale = 1;
+  let showPulseGlow = false;
+  switch (p.ambient) {
+    case 'drift_x':
+      ambX = Math.sin(localTime * 0.75) * 28;
+      break;
+    case 'pulse_glow':
+      showPulseGlow = true;
+      ambScale = 1 + Math.sin(localTime * 3.6) * 0.035;
+      break;
+    case 'spin':
+      ambRot = localTime * 1.4;
+      break;
+    case 'vibrate':
+      ambX = Math.sin(localTime * 38) * 2.4;
+      ambY = Math.cos(localTime * 31) * 1.8;
+      break;
+    default:
+      break;
+  }
+
+  const enterPop = enterAt > 0.01 ? springPopScale(effectiveLocal, 0.28, 1.1) : 1;
+  const finalAlpha = tf.alpha * exitFactor;
+  const cx = mapped.x + tf.offsetX + ambX;
+  const cy = mapped.y + tf.offsetY + ambY;
+  const size = metrics.assetBaseSize * (p.scale || 1) * tf.animScale * ambScale * enterPop * (0.85 + 0.15 * exitFactor);
 
   // Background character VFX drawn behind the asset
   if (p.animation === 'pulse_ping') {
     drawPulsePingRings(c, cx, cy, size, localTime, style);
   }
+  if (showPulseGlow && size > 4) {
+    c.save();
+    const glowR = size * (0.62 + Math.sin(localTime * 3.6) * 0.08);
+    const glow = c.createRadialGradient(cx, cy, size * 0.12, cx, cy, glowR);
+    glow.addColorStop(0, hexToRgba(p.callout_color || style.palette.primary, 0.28));
+    glow.addColorStop(1, 'transparent');
+    c.fillStyle = glow;
+    c.beginPath();
+    c.arc(cx, cy, glowR, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+  }
 
   const cacheEntry = p.asset_id ? cache.get(p.asset_id) : undefined;
   c.save();
-  c.globalAlpha = tf.alpha;
+  c.globalAlpha = finalAlpha;
   c.translate(cx, cy);
-  if (tf.rotationRad !== 0) c.rotate(tf.rotationRad);
+  if (tf.rotationRad + ambRot !== 0) c.rotate(tf.rotationRad + ambRot);
   if (tf.animScaleX !== 1 || tf.animScaleY !== 1) c.scale(tf.animScaleX, tf.animScaleY);
 
   if (cacheEntry && cacheEntry.loaded) {
@@ -357,7 +419,7 @@ function drawPlacementAsset(
     cx,
     cy,
     size,
-    alpha: tf.alpha,
+    alpha: finalAlpha,
     dirX: tf.dirX,
     isMoving: tf.isMoving,
   };
@@ -421,35 +483,104 @@ function drawCalloutPill(
   y: number,
   alpha = 1,
   dotColor: string | null = null,
+  options?: {
+    H?: number;
+    anchorX?: number;
+    anchorY?: number;
+    localTime?: number;
+    enterAt?: number;
+    exitAt?: number;
+    isLightBg?: boolean;
+  },
 ): void {
-  if (!label) return;
-  const pal = style.palette;
-  const isSinhala = containsSinhala(label);
-  c.save();
-  c.globalAlpha = alpha;
-  c.font = `700 ${isSinhala ? 26 : 28}px ${getEffectiveFontFamily(style.fonts.body, label)}`;
-  const textWidth = c.measureText(label).width;
-  const pillW = Math.min(W - 48, textWidth + 58);
-  const pillH = isSinhala ? 58 : 54;
-  const px = clamp(x - pillW / 2, 24, W - pillW - 24);
-  const py = y - pillH / 2;
+  if (!label || alpha <= 0.01) return;
+  const enterAt = options?.enterAt ?? 0;
+  const localTime = options?.localTime;
+  let springScale = 1;
+  let visAlpha = alpha;
+  if (localTime !== undefined) {
+    const elapsed = localTime - enterAt;
+    if (elapsed <= 0) return;
+    springScale = springPopScale(elapsed, 0.28, 1.12);
+    if (options?.exitAt !== undefined && localTime > options.exitAt) {
+      const outP = clamp((localTime - options.exitAt) / 0.24, 0, 1);
+      springScale *= 1 - outP * 0.25;
+      visAlpha *= 1 - outP;
+    }
+  }
+  if (visAlpha <= 0.01 || springScale <= 0.01) return;
 
-  drawRoundedRectPath(c, px, py, pillW, pillH, pillH / 2);
-  c.fillStyle = pal.surface;
+  const accent = dotColor || '#F5A623';
+  const isSinhala = containsSinhala(label);
+  const H = options?.H ?? 1920;
+
+  c.save();
+  c.font = `800 ${isSinhala ? 24 : 26}px ${getEffectiveFontFamily(style.fonts.body, label)}`;
+  const textWidth = c.measureText(label).width;
+  const pillW = Math.min(W - 64, Math.max(108, textWidth + 40));
+  const pillH = isSinhala ? 52 : 48;
+
+  const pillCX = clamp(x, 32 + pillW / 2, W - 32 - pillW / 2);
+  const pillCY = clamp(y, 44 + pillH / 2, H - 44 - pillH / 2);
+  const hasLeader = options?.anchorX !== undefined && options?.anchorY !== undefined;
+
+  c.globalAlpha = visAlpha;
+
+  if (hasLeader) {
+    const ax = options!.anchorX!;
+    const ay = options!.anchorY!;
+    // Closest point on the pill bounding box to the anchor dot
+    const edgeX = clamp(ax, pillCX - pillW / 2, pillCX + pillW / 2);
+    const edgeY = clamp(ay, pillCY - pillH / 2, pillCY + pillH / 2);
+
+    // Optional dark casing behind golden line over bright white canvases
+    if (options?.isLightBg) {
+      c.strokeStyle = 'rgba(30, 32, 36, 0.22)';
+      c.lineWidth = 6;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(ax, ay);
+      c.lineTo(edgeX, edgeY);
+      c.stroke();
+    }
+
+    c.strokeStyle = accent;
+    c.lineWidth = 3.5;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(ax, ay);
+    c.lineTo(edgeX, edgeY);
+    c.stroke();
+
+    // Anchor dot
+    c.beginPath();
+    c.arc(ax, ay, 6.5 * Math.min(1, springScale), 0, Math.PI * 2);
+    c.fillStyle = accent;
+    c.fill();
+    c.lineWidth = 2.5;
+    c.strokeStyle = '#1E2024';
+    c.stroke();
+  }
+
+  // Callout pill with spring pop around pill center
+  c.translate(pillCX, pillCY);
+  c.scale(springScale, springScale);
+  c.shadowColor = 'rgba(0, 0, 0, 0.14)';
+  c.shadowBlur = 12;
+  c.shadowOffsetY = 4;
+
+  drawRoundedRectPath(c, -pillW / 2, -pillH / 2, pillW, pillH, pillH / 2);
+  c.fillStyle = '#FFFFFF';
   c.fill();
+  c.shadowColor = 'transparent';
   c.lineWidth = 3;
-  c.strokeStyle = dotColor || pal.primary;
+  c.strokeStyle = '#1E2024';
   c.stroke();
 
-  c.beginPath();
-  c.arc(px + 22, py + pillH / 2, 7, 0, Math.PI * 2);
-  c.fillStyle = dotColor || pal.secondary;
-  c.fill();
-
-  c.fillStyle = pal.text_primary;
-  c.textAlign = 'left';
+  c.fillStyle = '#111827';
+  c.textAlign = 'center';
   c.textBaseline = 'middle';
-  c.fillText(label, px + 38, py + pillH / 2 + 1, pillW - 52);
+  c.fillText(label, 0, 1, pillW - 28);
   c.restore();
 }
 
@@ -911,6 +1042,255 @@ function renderCleanStudioBackground(
   }
 }
 
+function renderDiagramMountainSky(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  localTime: number,
+): void {
+  const skyGrad = c.createLinearGradient(0, 0, 0, H * 0.72);
+  skyGrad.addColorStop(0, '#BAE6FD');
+  skyGrad.addColorStop(1, '#EFF6FF');
+  c.fillStyle = skyGrad;
+  c.fillRect(0, 0, W, H);
+
+  // Subtle pulsing radial sun glow
+  const sunX = W * 0.78;
+  const sunY = H * 0.22;
+  const sunPulse = 1 + Math.sin(localTime * 1.8) * 0.08;
+  const sunGlow = c.createRadialGradient(sunX, sunY, 18, sunX, sunY, 220 * sunPulse);
+  sunGlow.addColorStop(0, 'rgba(253, 224, 71, 0.55)');
+  sunGlow.addColorStop(1, 'rgba(253, 224, 71, 0)');
+  c.fillStyle = sunGlow;
+  c.fillRect(0, 0, W, H);
+
+  c.beginPath();
+  c.arc(sunX, sunY, 54, 0, Math.PI * 2);
+  c.fillStyle = '#FDE047';
+  c.fill();
+
+  // Stroke-free slowly drifting flat white clouds
+  const drift1 = ((localTime * 12) % (W + 340)) - 200;
+  const drift2 = ((localTime * 7 + W * 0.48) % (W + 340)) - 200;
+  drawFlatCloud(c, drift1, H * 0.16, 210, 'rgba(255, 255, 255, 0.92)');
+  drawFlatCloud(c, drift2, H * 0.27, 165, 'rgba(255, 255, 255, 0.78)');
+
+  // Distant low-opacity mountain range (no stroke for crisp depth separation)
+  c.fillStyle = 'rgba(148, 163, 184, 0.35)';
+  c.beginPath();
+  c.moveTo(0, H * 0.7);
+  c.lineTo(W * 0.2, H * 0.48);
+  c.lineTo(W * 0.42, H * 0.58);
+  c.lineTo(W * 0.68, H * 0.44);
+  c.lineTo(W, H * 0.56);
+  c.lineTo(W, H);
+  c.lineTo(0, H);
+  c.closePath();
+  c.fill();
+
+  // Main dark-outlined layered mountain silhouette with snow cap & strata lines
+  const peakX = W * 0.5;
+  const peakY = H * 0.4;
+  const baseY = H * 0.71;
+  c.fillStyle = '#94A3B8';
+  c.strokeStyle = '#1E2024';
+  c.lineWidth = 4;
+  c.lineJoin = 'round';
+  c.beginPath();
+  c.moveTo(-20, baseY);
+  c.lineTo(W * 0.18, H * 0.52);
+  c.lineTo(W * 0.31, H * 0.57);
+  c.lineTo(peakX, peakY);
+  c.lineTo(W * 0.71, H * 0.56);
+  c.lineTo(W * 0.85, H * 0.5);
+  c.lineTo(W + 20, baseY);
+  c.closePath();
+  c.fill();
+  c.stroke();
+
+  // Shaded right face for crisp flat-vector dimension
+  c.fillStyle = 'rgba(30, 41, 59, 0.16)';
+  c.beginPath();
+  c.moveTo(peakX, peakY);
+  c.lineTo(W * 0.56, H * 0.58);
+  c.lineTo(W * 0.71, H * 0.56);
+  c.lineTo(W * 0.85, H * 0.5);
+  c.lineTo(W + 20, baseY);
+  c.lineTo(W * 0.5, baseY);
+  c.closePath();
+  c.fill();
+
+  // Light internal geological strata lines
+  c.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+  c.lineWidth = 3;
+  c.beginPath();
+  c.moveTo(W * 0.24, H * 0.62);
+  c.lineTo(W * 0.42, H * 0.57);
+  c.lineTo(W * 0.64, H * 0.63);
+  c.moveTo(W * 0.33, H * 0.67);
+  c.lineTo(W * 0.55, H * 0.64);
+  c.lineTo(W * 0.78, H * 0.67);
+  c.stroke();
+
+  // Crisp snow cap on central peak
+  c.fillStyle = '#FFFFFF';
+  c.strokeStyle = '#1E2024';
+  c.lineWidth = 3.5;
+  c.beginPath();
+  c.moveTo(peakX, peakY);
+  c.lineTo(peakX - W * 0.08, peakY + H * 0.075);
+  c.lineTo(peakX - W * 0.03, peakY + H * 0.06);
+  c.lineTo(peakX + W * 0.01, peakY + H * 0.085);
+  c.lineTo(peakX + W * 0.05, peakY + H * 0.06);
+  c.lineTo(peakX + W * 0.085, peakY + H * 0.072);
+  c.closePath();
+  c.fill();
+  c.stroke();
+
+  // Clean flat ground strip
+  c.fillStyle = '#E2E8F0';
+  c.fillRect(0, baseY, W, H - baseY);
+  c.fillStyle = '#86EFAC';
+  c.fillRect(0, baseY, W, 18);
+  c.strokeStyle = '#1E2024';
+  c.lineWidth = 4;
+  c.beginPath();
+  c.moveTo(0, baseY);
+  c.lineTo(W, baseY);
+  c.stroke();
+}
+
+function renderDiagramSurveyingGrid(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+): void {
+  c.fillStyle = '#FFFFFF';
+  c.fillRect(0, 0, W, H);
+
+  // Minor graph-paper grid lines every 40px
+  c.strokeStyle = '#E5E7EB';
+  c.lineWidth = 1;
+  for (let gx = 0; gx <= W; gx += 40) {
+    c.beginPath();
+    c.moveTo(gx, 0);
+    c.lineTo(gx, H);
+    c.stroke();
+  }
+  for (let gy = 0; gy <= H; gy += 40) {
+    c.beginPath();
+    c.moveTo(0, gy);
+    c.lineTo(W, gy);
+    c.stroke();
+  }
+
+  // Major graph-paper grid lines every 160px
+  c.strokeStyle = '#D1D5DB';
+  c.lineWidth = 2;
+  for (let gx = 0; gx <= W; gx += 160) {
+    c.beginPath();
+    c.moveTo(gx, 0);
+    c.lineTo(gx, H);
+    c.stroke();
+  }
+  for (let gy = 0; gy <= H; gy += 160) {
+    c.beginPath();
+    c.moveTo(0, gy);
+    c.lineTo(W, gy);
+    c.stroke();
+  }
+}
+
+function renderDiagramTunnelCutaway(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+): void {
+  // Dark subterranean cutaway strata (#3E3730 -> #26221E)
+  const rockGrad = c.createLinearGradient(0, 0, 0, H);
+  rockGrad.addColorStop(0, '#3E3730');
+  rockGrad.addColorStop(0.5, '#302A24');
+  rockGrad.addColorStop(1, '#26221E');
+  c.fillStyle = rockGrad;
+  c.fillRect(0, 0, W, H);
+
+  // Geological rock strata bands
+  const bands = [0.14, 0.28, 0.74, 0.87];
+  bands.forEach((by, i) => {
+    c.strokeStyle = i % 2 === 0 ? 'rgba(255, 245, 230, 0.08)' : 'rgba(0, 0, 0, 0.24)';
+    c.lineWidth = 10;
+    c.beginPath();
+    c.moveTo(0, H * by);
+    c.bezierCurveTo(W * 0.35, H * (by + (i % 2 === 0 ? 0.025 : -0.02)), W * 0.7, H * (by - 0.015), W, H * by);
+    c.stroke();
+  });
+
+  // Horizontal tunnel corridor cutaway
+  const topY = H * 0.38;
+  const botY = H * 0.7;
+  c.fillStyle = '#1E1B18';
+  c.fillRect(0, topY, W, botY - topY);
+
+  c.strokeStyle = '#57534E';
+  c.lineWidth = 6;
+  c.beginPath();
+  c.moveTo(0, topY);
+  c.lineTo(W, topY);
+  c.moveTo(0, botY);
+  c.lineTo(W, botY);
+  c.stroke();
+
+  // Warm glowing ceiling lamps spaced horizontally
+  const lampCount = W > H ? 7 : 4;
+  for (let i = 0; i < lampCount; i++) {
+    const lx = ((i + 0.5) / lampCount) * W;
+    const cone = c.createRadialGradient(lx, topY + 12, 6, lx, topY + 110, 175);
+    cone.addColorStop(0, 'rgba(253, 224, 71, 0.22)');
+    cone.addColorStop(1, 'rgba(253, 224, 71, 0)');
+    c.fillStyle = cone;
+    c.fillRect(lx - 180, topY, 360, botY - topY);
+
+    drawRoundedRectPath(c, lx - 24, topY + 4, 48, 9, 4);
+    c.fillStyle = '#FEF08A';
+    c.fill();
+  }
+
+  // Dashed road/rail track base
+  c.fillStyle = '#332E29';
+  c.fillRect(0, botY - 22, W, 22);
+  c.strokeStyle = '#F5A623';
+  c.lineWidth = 4;
+  c.setLineDash([28, 22]);
+  c.beginPath();
+  c.moveTo(0, botY - 11);
+  c.lineTo(W, botY - 11);
+  c.stroke();
+  c.setLineDash([]);
+}
+
+function renderDiagramMinimalWhite(c: CanvasRenderingContext2D, W: number, H: number): void {
+  c.fillStyle = '#FFFFFF';
+  c.fillRect(0, 0, W, H);
+}
+
+function renderDiagramComparisonBackdrop(c: CanvasRenderingContext2D, W: number, H: number): void {
+  c.fillStyle = '#FFFFFF';
+  c.fillRect(0, 0, W, H);
+  c.fillStyle = 'rgba(239, 68, 68, 0.045)';
+  c.fillRect(0, 0, W / 2, H);
+  c.fillStyle = 'rgba(16, 185, 129, 0.045)';
+  c.fillRect(W / 2, 0, W / 2, H);
+
+  c.strokeStyle = '#CBD5E1';
+  c.lineWidth = 3;
+  c.setLineDash([12, 10]);
+  c.beginPath();
+  c.moveTo(W / 2, 60);
+  c.lineTo(W / 2, H - 60);
+  c.stroke();
+  c.setLineDash([]);
+}
+
 function renderSceneBackground(
   c: CanvasRenderingContext2D,
   W: number,
@@ -918,9 +1298,35 @@ function renderSceneBackground(
   style: StyleConfig,
   theme: ResolvedBackgroundTheme,
   localTime: number,
+  isDiagramStyle = false,
 ): void {
   c.save();
   c.clearRect(0, 0, W, H);
+
+  if (isDiagramStyle) {
+    switch (theme) {
+      case 'mountain_sky':
+        renderDiagramMountainSky(c, W, H, localTime);
+        break;
+      case 'tunnel_rock':
+        renderDiagramTunnelCutaway(c, W, H);
+        break;
+      case 'surveying_grid':
+        renderDiagramSurveyingGrid(c, W, H);
+        break;
+      case 'comparison_backdrop':
+        renderDiagramComparisonBackdrop(c, W, H);
+        break;
+      case 'minimal_white':
+      case 'clean_studio':
+      default:
+        renderDiagramMinimalWhite(c, W, H);
+        break;
+    }
+    c.restore();
+    return;
+  }
+
   c.fillStyle = style.palette.background;
   c.fillRect(0, 0, W, H);
   switch (theme) {
@@ -932,6 +1338,9 @@ function renderSceneBackground(
       break;
     case 'surveying_grid':
       renderSurveyingGridBackground(c, W, H, style);
+      break;
+    case 'minimal_white':
+      renderDiagramMinimalWhite(c, W, H);
       break;
     case 'comparison_backdrop':
       renderComparisonBackdrop(c, W, H, style);
@@ -1368,6 +1777,119 @@ function renderMetricCounter(
   c.restore();
 }
 
+function isLightBackgroundTheme(theme: ResolvedBackgroundTheme, style: StyleConfig, isDiagramStyle: boolean): boolean {
+  if (theme === 'minimal_white') return true;
+  if (isDiagramStyle) {
+    return theme !== 'tunnel_rock';
+  }
+  const bg = String(style.palette.background || '').toLowerCase();
+  return bg === '#ffffff' || bg === '#fefefc' || bg === '#f8fafc';
+}
+
+function renderKineticMinimalCaptions(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  style: StyleConfig,
+  narration: string,
+  localTime: number,
+  duration: number,
+  isLightBg: boolean,
+): void {
+  const words = splitCaptionWords(narration);
+  if (words.length === 0) return;
+
+  const metrics = getAspectSafeMetrics(W, H);
+  const isSinhala = containsSinhala(narration);
+  const fontFamily = getEffectiveFontFamily(style.fonts.body, narration);
+  let fontSize = metrics.isLandscape
+    ? isSinhala ? 42 : 50
+    : isSinhala ? 44 : 52;
+
+  // Unicode character-weighted timing (safe for Sinhala ligatures/ZWJ!)
+  const weights = words.map((w) => {
+    const cleaned = w.replace(/[\s.,!?;:"'()[\]{}।]/g, '');
+    return Math.max(2, Array.from(cleaned).length + 1);
+  });
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+  const activeDuration = Math.max(0.4, duration * 0.94);
+  const targetWeight = clamp(localTime / activeDuration, 0, 0.9999) * totalWeight;
+
+  let accum = 0;
+  let activeWordIdx = words.length - 1;
+  for (let i = 0; i < words.length; i++) {
+    accum += weights[i];
+    if (targetWeight < accum) {
+      activeWordIdx = i;
+      break;
+    }
+  }
+
+  // Group intact words into balanced 2-4 word phrases
+  const phrases = chunkKineticCaptionPhrases(words, 4);
+  let globalIdx = 0;
+  let activePhraseWords: Array<{ word: string; idx: number }> = [];
+  for (const phrase of phrases) {
+    const mapped = phrase.map((w) => ({ word: w, idx: globalIdx++ }));
+    if (mapped.some((it) => it.idx === activeWordIdx)) {
+      activePhraseWords = mapped;
+      break;
+    }
+  }
+  if (activePhraseWords.length === 0) return;
+
+  c.save();
+  c.font = `800 ${fontSize}px ${fontFamily}`;
+  const spaceW = c.measureText(' ').width * (isSinhala ? 1.28 : 1.18);
+  const measurePhrase = () =>
+    activePhraseWords.reduce((sum, it, i) => sum + c.measureText(it.word).width + (i > 0 ? spaceW : 0), 0);
+
+  let totalW = measurePhrase();
+  if (totalW > metrics.captionMaxWidth) {
+    fontSize = Math.max(26, Math.floor(fontSize * (metrics.captionMaxWidth / totalW)));
+    c.font = `800 ${fontSize}px ${fontFamily}`;
+    totalW = measurePhrase();
+  }
+
+  // Centered around ~85% canvas height (no bulky caption box!)
+  const centerY = H - metrics.captionBottomMargin - fontSize * 0.6;
+  let cursorX = (W - totalW) / 2;
+
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.lineJoin = 'round';
+
+  const baseFill = isLightBg ? '#111827' : '#FFFFFF';
+  const haloStroke = isLightBg ? 'rgba(255, 255, 255, 0.92)' : 'rgba(15, 23, 42, 0.92)';
+
+  activePhraseWords.forEach((item, i) => {
+    const w = c.measureText(item.word).width;
+    const cx = cursorX + w / 2;
+    const isActive = item.idx === activeWordIdx;
+
+    c.save();
+    c.translate(cx, centerY);
+    if (isActive) c.scale(1.06, 1.06);
+
+    c.lineWidth = isLightBg ? 8 : 10;
+    c.strokeStyle = haloStroke;
+    if (!isLightBg) {
+      c.shadowColor = 'rgba(0, 0, 0, 0.5)';
+      c.shadowBlur = 10;
+      c.shadowOffsetY = 3;
+    }
+    c.strokeText(item.word, 0, 0);
+    c.shadowColor = 'transparent';
+    c.fillStyle = isActive ? (isLightBg ? '#DC2626' : '#FF453A') : baseFill;
+    c.fillText(item.word, 0, 0);
+    c.restore();
+
+    cursorX += w + (i < activePhraseWords.length - 1 ? spaceW : 0);
+  });
+
+  c.restore();
+}
+
 function renderCaptions(
   c: CanvasRenderingContext2D,
   W: number,
@@ -1376,7 +1898,25 @@ function renderCaptions(
   narration: string,
   localTime: number,
   duration: number,
+  options?: {
+    mode?: 'boxed' | 'kinetic_minimal';
+    isLightBg?: boolean;
+  },
 ): void {
+  if (options?.mode === 'kinetic_minimal') {
+    renderKineticMinimalCaptions(
+      c,
+      W,
+      H,
+      style,
+      narration,
+      localTime,
+      duration,
+      Boolean(options.isLightBg),
+    );
+    return;
+  }
+
   const words = splitCaptionWords(narration);
   if (words.length === 0) return;
 
@@ -1516,6 +2056,253 @@ function ensureOffscreenCanvas(existing: HTMLCanvasElement | null, W: number, H:
   return c;
 }
 
+function renderDiagramOverlays(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  style: StyleConfig,
+  overlays: DiagramOverlay[] | undefined,
+  localTime: number,
+  isLightBg: boolean,
+): void {
+  if (!overlays || overlays.length === 0) return;
+  const metrics = getAspectSafeMetrics(W, H);
+  const toStage = (nx: number, ny: number) => mapPlacementToStage(nx, ny, metrics);
+
+  for (const ov of overlays) {
+    const elapsed = localTime - (ov.enter_at ?? 0);
+    if (elapsed <= 0) continue;
+    const drawDur = Math.max(0.1, ov.duration ?? 0.5);
+    const p = easeOutCubic(clamp(elapsed / drawDur, 0, 1));
+    let alpha = 1;
+    if (ov.exit_at !== undefined && localTime > ov.exit_at) {
+      alpha = clamp(1 - (localTime - ov.exit_at) / 0.25, 0, 1);
+    }
+    if (alpha <= 0.01) continue;
+
+    const pt1 = toStage(ov.x1, ov.y1);
+    const pt2 = ov.x2 !== undefined && ov.y2 !== undefined ? toStage(ov.x2, ov.y2) : pt1;
+    const color = ov.color || '#F5A623';
+    const sw = ov.stroke_width ?? 4;
+
+    c.save();
+    c.globalAlpha = alpha;
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+
+    if (ov.kind === 'dashed_beam') {
+      const cx = pt1.x + (pt2.x - pt1.x) * p;
+      const cy = pt1.y + (pt2.y - pt1.y) * p;
+      c.strokeStyle = hexToRgba(color, 0.28);
+      c.lineWidth = sw * 2.8;
+      c.beginPath();
+      c.moveTo(pt1.x, pt1.y);
+      c.lineTo(cx, cy);
+      c.stroke();
+
+      c.strokeStyle = color;
+      c.lineWidth = sw;
+      c.setLineDash(ov.dash ?? [18, 12]);
+      c.lineDashOffset = -localTime * 68;
+      c.beginPath();
+      c.moveTo(pt1.x, pt1.y);
+      c.lineTo(cx, cy);
+      c.stroke();
+      c.setLineDash([]);
+
+      // Glowing tip dot
+      c.fillStyle = color;
+      c.beginPath();
+      c.arc(cx, cy, sw * 1.9, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = '#FFFFFF';
+      c.beginPath();
+      c.arc(cx, cy, sw * 0.85, 0, Math.PI * 2);
+      c.fill();
+    } else if (ov.kind === 'dimension_bar') {
+      const mx = (pt1.x + pt2.x) / 2;
+      const my = (pt1.y + pt2.y) / 2;
+      const lx = mx + (pt1.x - mx) * p;
+      const ly = my + (pt1.y - my) * p;
+      const rx = mx + (pt2.x - mx) * p;
+      const ry = my + (pt2.y - my) * p;
+      const dx = pt2.x - pt1.x;
+      const dy = pt2.y - pt1.y;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const nx = -dy / len;
+      const ny = dx / len;
+      const cap = 16;
+
+      c.strokeStyle = color;
+      c.lineWidth = sw;
+      c.beginPath();
+      c.moveTo(lx, ly);
+      c.lineTo(rx, ry);
+      // Symmetrical end brackets |----|
+      c.moveTo(lx - nx * cap, ly - ny * cap);
+      c.lineTo(lx + nx * cap, ly + ny * cap);
+      c.moveTo(rx - nx * cap, ry - ny * cap);
+      c.lineTo(rx + nx * cap, ry + ny * cap);
+      c.stroke();
+
+      if (ov.label && p > 0.2) {
+        const pop = springPopScale(elapsed - 0.1, 0.26, 1.1);
+        c.font = `800 ${containsSinhala(ov.label) ? 22 : 24}px ${getEffectiveFontFamily(style.fonts.body, ov.label)}`;
+        const lw = c.measureText(ov.label).width + 30;
+        const lh = 40;
+        c.save();
+        c.translate(mx, my);
+        c.scale(pop, pop);
+        drawRoundedRectPath(c, -lw / 2, -lh / 2, lw, lh, lh / 2);
+        c.fillStyle = '#FFFFFF';
+        c.fill();
+        c.lineWidth = 3;
+        c.strokeStyle = '#F5A623';
+        c.stroke();
+        c.fillStyle = '#111827';
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.fillText(ov.label, 0, 1);
+        c.restore();
+      }
+    } else if (ov.kind === 'progress_mask') {
+      const dx = pt2.x - pt1.x;
+      const dy = pt2.y - pt1.y;
+      const totalLen = Math.max(10, Math.hypot(dx, dy));
+      const angle = Math.atan2(dy, dx);
+      const trackH = Math.max(12, ov.stroke_width ?? 18);
+
+      c.translate(pt1.x, pt1.y);
+      c.rotate(angle);
+      // Background track tube
+      drawRoundedRectPath(c, 0, -trackH / 2, totalLen, trackH, trackH / 2);
+      c.fillStyle = isLightBg ? 'rgba(17, 24, 39, 0.12)' : 'rgba(255, 255, 255, 0.14)';
+      c.fill();
+      c.lineWidth = 3;
+      c.strokeStyle = '#1E2024';
+      c.stroke();
+
+      // Clipped growing progress fill
+      c.save();
+      drawRoundedRectPath(c, 0, -trackH / 2, totalLen, trackH, trackH / 2);
+      c.clip();
+      const fillW = totalLen * p;
+      c.fillStyle = color;
+      c.fillRect(0, -trackH / 2, fillW, trackH);
+      c.restore();
+
+      if (ov.label) {
+        c.font = `800 20px ${getEffectiveFontFamily(style.fonts.body, ov.label)}`;
+        c.textAlign = 'center';
+        c.textBaseline = 'bottom';
+        c.lineWidth = 5;
+        c.strokeStyle = isLightBg ? 'rgba(255,255,255,0.9)' : 'rgba(24,20,17,0.9)';
+        c.strokeText(ov.label, totalLen / 2, -trackH / 2 - 8);
+        c.fillStyle = isLightBg ? '#111827' : '#FEF08A';
+        c.fillText(ov.label, totalLen / 2, -trackH / 2 - 8);
+      }
+    } else if (ov.kind === 'angle_arc') {
+      const r = (ov.radius ?? 0.09) * Math.min(W, H);
+      const startDeg = ov.start_angle_deg ?? -25;
+      const endDeg = ov.end_angle_deg ?? 10;
+      const startRad = (startDeg * Math.PI) / 180;
+      const endRad = ((startDeg + (endDeg - startDeg) * p) * Math.PI) / 180;
+
+      // Baseline reference rays
+      c.strokeStyle = isLightBg ? 'rgba(30, 32, 36, 0.35)' : 'rgba(255, 255, 255, 0.35)';
+      c.lineWidth = 2.5;
+      c.setLineDash([8, 8]);
+      c.beginPath();
+      c.moveTo(pt1.x, pt1.y);
+      c.lineTo(pt1.x + Math.cos(startRad) * r * 1.18, pt1.y + Math.sin(startRad) * r * 1.18);
+      c.moveTo(pt1.x, pt1.y);
+      c.lineTo(pt1.x + Math.cos(endRad) * r * 1.18, pt1.y + Math.sin(endRad) * r * 1.18);
+      c.stroke();
+      c.setLineDash([]);
+
+      // Sweeping arc
+      c.strokeStyle = color;
+      c.lineWidth = 5;
+      c.beginPath();
+      c.arc(pt1.x, pt1.y, r, startRad, endRad, endDeg < startDeg);
+      c.stroke();
+
+      if (ov.label) {
+        const midRad = (startRad + endRad) / 2;
+        const bx = pt1.x + Math.cos(midRad) * (r + 36);
+        const by = pt1.y + Math.sin(midRad) * (r + 36);
+        c.font = `800 22px ${getEffectiveFontFamily(style.fonts.body, ov.label)}`;
+        const lw = c.measureText(ov.label).width + 24;
+        drawRoundedRectPath(c, bx - lw / 2, by - 18, lw, 36, 18);
+        c.fillStyle = '#1F2429';
+        c.fill();
+        c.lineWidth = 2.5;
+        c.strokeStyle = color;
+        c.stroke();
+        c.fillStyle = '#FEF08A';
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.fillText(ov.label, bx, by + 1);
+      }
+    } else if (ov.kind === 'target_reticle') {
+      const baseR = (ov.radius ?? 0.055) * Math.min(W, H);
+      const r = baseR * (1.35 - 0.35 * p) * (1 + Math.sin(localTime * 5) * 0.04);
+      c.strokeStyle = color;
+      c.lineWidth = 4;
+      c.beginPath();
+      c.arc(pt1.x, pt1.y, r, 0, Math.PI * 2);
+      c.stroke();
+
+      c.lineWidth = 2.5;
+      c.beginPath();
+      c.arc(pt1.x, pt1.y, r * 0.56, 0, Math.PI * 2);
+      c.stroke();
+
+      const tick = r * 1.28;
+      c.beginPath();
+      c.moveTo(pt1.x - tick, pt1.y);
+      c.lineTo(pt1.x - r * 0.7, pt1.y);
+      c.moveTo(pt1.x + r * 0.7, pt1.y);
+      c.lineTo(pt1.x + tick, pt1.y);
+      c.moveTo(pt1.x, pt1.y - tick);
+      c.lineTo(pt1.x, pt1.y - r * 0.7);
+      c.moveTo(pt1.x, pt1.y + r * 0.7);
+      c.lineTo(pt1.x, pt1.y + tick);
+      c.stroke();
+    } else if (ov.kind === 'status_check' || ov.kind === 'status_error') {
+      const pop = springPopScale(elapsed, 0.3, 1.18);
+      const r = (ov.radius ?? 0.048) * Math.min(W, H);
+      const badgeColor = ov.kind === 'status_check' ? ov.color || '#10B981' : ov.color || '#DC2626';
+      c.translate(pt1.x, pt1.y);
+      c.scale(pop, pop);
+      c.beginPath();
+      c.arc(0, 0, r, 0, Math.PI * 2);
+      c.fillStyle = badgeColor;
+      c.fill();
+      c.lineWidth = 4;
+      c.strokeStyle = '#1E2024';
+      c.stroke();
+
+      c.strokeStyle = '#FFFFFF';
+      c.lineWidth = Math.max(5, r * 0.16);
+      c.beginPath();
+      if (ov.kind === 'status_check') {
+        c.moveTo(-r * 0.38, r * 0.04);
+        c.lineTo(-r * 0.1, r * 0.32);
+        c.lineTo(r * 0.4, -r * 0.28);
+      } else {
+        c.moveTo(-r * 0.3, -r * 0.3);
+        c.lineTo(r * 0.3, r * 0.3);
+        c.moveTo(r * 0.3, -r * 0.3);
+        c.lineTo(-r * 0.3, r * 0.3);
+      }
+      c.stroke();
+    }
+
+    c.restore();
+  }
+}
+
 function renderStoryBeatWorld(
   c: CanvasRenderingContext2D,
   W: number,
@@ -1525,22 +2312,43 @@ function renderStoryBeatWorld(
   scene: SceneItem,
   localTime: number,
   duration: number,
+  isLightBg = false,
 ): void {
-  const pal = style.palette;
-
-  // Clean full-bleed visual action — assets animated smoothly along their paths
-  const results = scene.placements.map((p) =>
-    drawPlacementAsset(c, W, H, style, cache, p, localTime, duration),
+  const layerOrder = { background: 0, midground: 1, foreground: 2 };
+  const indexed = scene.placements.map((p, idx) => ({ p, idx }));
+  const sorted = [...indexed].sort(
+    (a, b) => layerOrder[a.p.layer ?? 'midground'] - layerOrder[b.p.layer ?? 'midground'],
   );
-  renderSceneLaserBeams(c, W, H, style, scene.placements, results, localTime);
 
-  // Minimal callout pills ONLY for placements that intentionally include a label
+  const results: PlacementRenderResult[] = new Array(scene.placements.length);
+  for (const item of sorted) {
+    results[item.idx] = drawPlacementAsset(c, W, H, style, cache, item.p, localTime, duration);
+  }
+
+  renderSceneLaserBeams(c, W, H, style, scene.placements, results, localTime);
+  renderDiagramOverlays(c, W, H, style, scene.overlays, localTime, isLightBg);
+
+  // Leader-line callout pills (anchor dot + line + spring-popped pill)
   scene.placements.forEach((p, idx) => {
     const res = results[idx];
-    if (p.label) {
-      const dotColor = idx === 0 ? pal.secondary : idx % 2 === 1 ? pal.accent : pal.primary;
-      drawCalloutPill(c, W, style, p.label, res.cx, res.cy + res.size / 2 + 34, res.alpha, dotColor);
-    }
+    if (!p.label || !res || res.alpha <= 0.01) return;
+    const anchorOff = p.anchor_offset ?? [0, -0.35];
+    const pillOff = p.pill_offset ?? [0, -96];
+    const anchorX = res.cx + anchorOff[0] * res.size;
+    const anchorY = res.cy + anchorOff[1] * res.size;
+    const pillX = anchorX + pillOff[0];
+    const pillY = anchorY + pillOff[1];
+    const accent = p.callout_color || (idx === 0 ? '#F5A623' : idx % 2 === 1 ? '#F5A623' : '#10B981');
+
+    drawCalloutPill(c, W, style, p.label, pillX, pillY, res.alpha, accent, {
+      H,
+      anchorX,
+      anchorY,
+      localTime,
+      enterAt: p.enter_at ?? 0,
+      exitAt: p.exit_at,
+      isLightBg,
+    });
   });
 }
 
@@ -1552,6 +2360,8 @@ function renderStoryBeatOverlay(
   scene: SceneItem,
   localTime: number,
 ): void {
+  // Keep top canvas clean and open unless show_heading_overlay === true
+  if (scene.show_heading_overlay !== true) return;
   if (!scene.heading && !scene.beat_role) return;
   const pal = style.palette;
   const metrics = getAspectSafeMetrics(W, H);
@@ -1605,57 +2415,55 @@ function renderSingleSceneVisual(
   scene: SceneItem,
   localTime: number,
   duration: number,
+  isDiagramStyle = false,
 ): void {
   const bgTheme = resolveBackgroundTheme(scene);
-  const progress = clamp(localTime / Math.max(0.5, duration), 0, 1);
+  const isLightBg = isLightBackgroundTheme(bgTheme, style, isDiagramStyle);
+  const cam = computeKeyframedCameraTransform(scene, localTime, duration, W, H);
 
-  if (scene.template === 'story_beat') {
-    const cam = computeCameraTransform(scene.camera, progress, W, H);
-    ctx.save();
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = style.palette.background;
-    ctx.fillRect(0, 0, W, H);
+  ctx.save();
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = isLightBg ? '#FFFFFF' : isDiagramStyle ? '#26221E' : style.palette.background;
+  ctx.fillRect(0, 0, W, H);
 
-    // Apply smooth cinematic camera framing around world center
-    ctx.translate(W / 2 + cam.translateX, H / 2 + cam.translateY);
-    ctx.scale(cam.scale, cam.scale);
-    ctx.translate(-W / 2, -H / 2);
-    renderSceneBackground(ctx, W, H, style, bgTheme, localTime);
-    ctx.restore();
+  // Unified un-damped world camera transform for keyframed moves (or full-frame legacy camera)
+  ctx.translate(W / 2 + cam.translateX, H / 2 + cam.translateY);
+  ctx.scale(cam.scale, cam.scale);
+  ctx.translate(-W / 2, -H / 2);
 
-    // Render story beat world visuals with subtle parallax camera scale
-    ctx.save();
-    ctx.translate(W / 2 + cam.translateX * 0.65, H / 2 + cam.translateY * 0.65);
-    const contentScale = 1 + (cam.scale - 1) * 0.55;
-    ctx.scale(contentScale, contentScale);
-    ctx.translate(-W / 2, -H / 2);
-    renderStoryBeatWorld(ctx, W, H, style, svgCache, scene, localTime, duration);
-    ctx.restore();
-
-    // Minimal beat heading & chapter cue always stay cleanly locked in screen space
-    renderStoryBeatOverlay(ctx, W, H, style, scene, localTime);
-    return;
-  }
-
-  renderSceneBackground(ctx, W, H, style, bgTheme, localTime);
+  renderSceneBackground(ctx, W, H, style, bgTheme, localTime, isDiagramStyle);
 
   switch (scene.template) {
+    case 'story_beat':
+      renderStoryBeatWorld(ctx, W, H, style, svgCache, scene, localTime, duration, isLightBg);
+      break;
     case 'diagram_callout':
       renderDiagramCallout(ctx, W, H, style, svgCache, scene, localTime, duration);
+      renderDiagramOverlays(ctx, W, H, style, scene.overlays, localTime, isLightBg);
       break;
     case 'split_comparison':
       renderSplitComparison(ctx, W, H, style, svgCache, scene, localTime, duration);
+      renderDiagramOverlays(ctx, W, H, style, scene.overlays, localTime, isLightBg);
       break;
     case 'step_timeline':
       renderStepTimeline(ctx, W, H, style, svgCache, scene, localTime, duration);
+      renderDiagramOverlays(ctx, W, H, style, scene.overlays, localTime, isLightBg);
       break;
     case 'metric_counter':
       renderMetricCounter(ctx, W, H, style, svgCache, scene, localTime, duration);
+      renderDiagramOverlays(ctx, W, H, style, scene.overlays, localTime, isLightBg);
       break;
     case 'title_hook':
     default:
       renderTitleHook(ctx, W, H, style, svgCache, scene, localTime, duration);
+      renderDiagramOverlays(ctx, W, H, style, scene.overlays, localTime, isLightBg);
       break;
+  }
+  ctx.restore();
+
+  // Optional screen-space heading overlay (hidden by default on story_beat)
+  if (scene.template === 'story_beat') {
+    renderStoryBeatOverlay(ctx, W, H, style, scene, localTime);
   }
 }
 
@@ -1936,6 +2744,135 @@ function renderHudCard(
   c.restore();
 }
 
+function renderDiagramHudCard(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  style: StyleConfig,
+  card: SceneItem['hud_card'],
+  localTime: number,
+  duration: number,
+): void {
+  if (!card || card.type === 'none') return;
+  const portrait = H >= W;
+  const startSec = clamp(card.at_pct ?? 0.08, 0, 0.7) * duration;
+  if (localTime < startSec) return;
+  const t = localTime - startSec;
+  const pop = springPopScale(t, 0.3, 1.12);
+  const alpha = clamp(t / 0.14, 0, 1);
+
+  c.save();
+  c.globalAlpha = alpha;
+
+  if (card.type === 'big_number') {
+    const fromVal = Number(card.from_value ?? 0);
+    const toVal = Number(card.to_value ?? 100);
+    const countP = easeOutExpo(clamp(t / Math.min(1.4, Math.max(0.55, duration * 0.42)), 0, 1));
+    const val = Math.round(fromVal + (toVal - fromVal) * countP);
+    const numStr = `${val.toLocaleString()}${card.suffix || ''}`;
+    const subStr = (card.subtitle || '').trim();
+
+    c.font = `900 ${portrait ? 56 : 52}px ${getEffectiveFontFamily(style.fonts.heading, numStr)}`;
+    const numW = c.measureText(numStr).width;
+    c.font = `700 ${portrait ? 20 : 18}px ${getEffectiveFontFamily(style.fonts.body, subStr)}`;
+    const subW = subStr ? c.measureText(subStr).width : 0;
+    const pillW = Math.min(W - 96, Math.max(190, Math.max(numW, subW) + 56));
+    const pillH = subStr ? (portrait ? 114 : 106) : portrait ? 86 : 80;
+    const cx = portrait ? W * 0.5 : W - pillW / 2 - 58;
+    const cy = portrait ? 132 : 98;
+
+    c.translate(cx, cy);
+    c.scale(pop, pop);
+    c.shadowColor = 'rgba(0, 0, 0, 0.18)';
+    c.shadowBlur = 16;
+    c.shadowOffsetY = 6;
+    drawRoundedRectPath(c, -pillW / 2, -pillH / 2, pillW, pillH, 20);
+    c.fillStyle = '#1F2429';
+    c.fill();
+    c.shadowColor = 'transparent';
+    c.lineWidth = 3.5;
+    c.strokeStyle = '#F5A623';
+    c.stroke();
+
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillStyle = '#F5A623';
+    c.font = `900 ${portrait ? 56 : 52}px ${getEffectiveFontFamily(style.fonts.heading, numStr)}`;
+    c.fillText(numStr, 0, subStr ? -14 : 2);
+
+    if (subStr) {
+      c.fillStyle = '#F3F4F6';
+      c.font = `700 ${portrait ? 19 : 17}px ${getEffectiveFontFamily(style.fonts.body, subStr)}`;
+      c.fillText(subStr, 0, portrait ? 32 : 28);
+    }
+    c.restore();
+    return;
+  }
+
+  if (card.type === 'date_card') {
+    const title = (card.title || '').trim();
+    const sub = (card.subtitle || '').trim();
+    if (!title) {
+      c.restore();
+      return;
+    }
+    const parts = title.split(/\s+/);
+    const headerLabel = parts.length > 1 ? parts[0] : 'DATE';
+    const bodyLabel = parts.length > 1 ? parts.slice(1).join(' ') : title;
+    const flipScaleY = t < 0.34 ? Math.max(0.15, Math.abs(Math.cos(((0.34 - t) / 0.34) * Math.PI * 0.5))) : 1;
+
+    const cardW = portrait ? 210 : 196;
+    const cardH = sub ? 148 : 122;
+    const cx = portrait ? 64 + cardW / 2 : 68 + cardW / 2;
+    const cy = portrait ? 132 : 106;
+
+    c.translate(cx, cy);
+    c.scale(pop, pop * flipScaleY);
+    c.shadowColor = 'rgba(0, 0, 0, 0.16)';
+    c.shadowBlur = 14;
+    c.shadowOffsetY = 6;
+    drawRoundedRectPath(c, -cardW / 2, -cardH / 2, cardW, cardH, 18);
+    c.fillStyle = '#FFFFFF';
+    c.fill();
+    c.shadowColor = 'transparent';
+
+    // Red calendar top bar
+    c.save();
+    drawRoundedRectPath(c, -cardW / 2, -cardH / 2, cardW, cardH, 18);
+    c.clip();
+    c.fillStyle = '#DC2626';
+    c.fillRect(-cardW / 2, -cardH / 2, cardW, 42);
+    c.restore();
+
+    drawRoundedRectPath(c, -cardW / 2, -cardH / 2, cardW, cardH, 18);
+    c.lineWidth = 3.5;
+    c.strokeStyle = '#1E2024';
+    c.stroke();
+
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillStyle = '#FFFFFF';
+    c.font = `800 22px ${getEffectiveFontFamily(style.fonts.heading, headerLabel)}`;
+    c.fillText(headerLabel.toUpperCase(), 0, -cardH / 2 + 22);
+
+    c.fillStyle = '#111827';
+    c.font = `900 ${portrait ? 46 : 42}px ${getEffectiveFontFamily(style.fonts.heading, bodyLabel)}`;
+    c.fillText(bodyLabel, 0, sub ? 6 : 18);
+
+    if (sub) {
+      c.fillStyle = '#6B7280';
+      c.font = `700 17px ${getEffectiveFontFamily(style.fonts.body, sub)}`;
+      c.fillText(sub, 0, cardH / 2 - 20, cardW - 24);
+    }
+    c.restore();
+    return;
+  }
+
+  c.restore();
+  // Fall back to standard card renderer for name_card / stamp
+  renderHudCard(c, W, H, style, card, localTime, duration);
+}
+
 const cleanVectorPlugin: RenderStylePlugin = {
   id: 'clean_vector',
   meta: STYLE_OPTIONS.find((s) => s.id === 'clean_vector')!,
@@ -1950,6 +2887,7 @@ const cleanVectorPlugin: RenderStylePlugin = {
       rc.scene,
       rc.localTime,
       rc.duration,
+      false,
     );
     renderPaletteMoodWash(rc.ctx, rc.W, rc.H, rc.scene.palette_mood);
     renderWeatherLayer(rc.ctx, rc.W, rc.H, rc.scene.weather, rc.localTime);
@@ -1963,7 +2901,9 @@ const cleanVectorPlugin: RenderStylePlugin = {
     renderHudCard(rc.ctx, rc.W, rc.H, rc.style, rc.scene.hud_card, rc.localTime, rc.duration);
   },
   renderCaptions: (rc) => {
-    if (rc.scene.template === 'story_beat' && rc.scene.narration && rc.scene.narration.trim()) {
+    const mode = rc.scene.caption_style === 'kinetic_minimal' ? 'kinetic_minimal' : 'boxed';
+    const isLightBg = isLightBackgroundTheme(rc.bgTheme, rc.style, false);
+    if (mode === 'boxed' && rc.scene.template === 'story_beat' && rc.scene.narration && rc.scene.narration.trim()) {
       const botScrim = rc.ctx.createLinearGradient(0, rc.H * 0.72, 0, rc.H);
       botScrim.addColorStop(0, 'transparent');
       botScrim.addColorStop(1, hexToRgba(rc.style.palette.background, 0.72));
@@ -1972,12 +2912,66 @@ const cleanVectorPlugin: RenderStylePlugin = {
       rc.ctx.fillRect(0, rc.H * 0.72, rc.W, rc.H * 0.28);
       rc.ctx.restore();
     }
-    renderCaptions(rc.ctx, rc.W, rc.H, rc.style, rc.scene.narration, rc.localTime, rc.duration);
+    renderCaptions(rc.ctx, rc.W, rc.H, rc.style, rc.scene.narration, rc.localTime, rc.duration, {
+      mode,
+      isLightBg,
+    });
+  },
+};
+
+const diagramExplainerPlugin: RenderStylePlugin = {
+  id: 'diagram_explainer',
+  meta: STYLE_OPTIONS.find((s) => s.id === 'diagram_explainer')!,
+  getTransitionBackdrop: () => '#FFFFFF',
+  renderScene: (rc) => {
+    renderSingleSceneVisual(
+      rc.ctx,
+      rc.W,
+      rc.H,
+      DIAGRAM_EXPLAINER_STYLE,
+      rc.svgCache,
+      rc.scene,
+      rc.localTime,
+      rc.duration,
+      true,
+    );
+    renderPaletteMoodWash(rc.ctx, rc.W, rc.H, rc.scene.palette_mood);
+    renderWeatherLayer(rc.ctx, rc.W, rc.H, rc.scene.weather, rc.localTime);
+  },
+  postProcess: (rc) => {
+    if (rc.project.paper_grain) {
+      renderPaperGrainOverlay(rc.ctx, rc.W, rc.H);
+    }
+  },
+  renderHudCard: (rc) => {
+    renderDiagramHudCard(
+      rc.ctx,
+      rc.W,
+      rc.H,
+      DIAGRAM_EXPLAINER_STYLE,
+      rc.scene.hud_card,
+      rc.localTime,
+      rc.duration,
+    );
+  },
+  renderCaptions: (rc) => {
+    const mode = rc.scene.caption_style ?? 'kinetic_minimal';
+    const isLightBg = isLightBackgroundTheme(rc.bgTheme, DIAGRAM_EXPLAINER_STYLE, true);
+    renderCaptions(
+      rc.ctx,
+      rc.W,
+      rc.H,
+      DIAGRAM_EXPLAINER_STYLE,
+      rc.scene.narration,
+      rc.localTime,
+      rc.duration,
+      { mode, isLightBg },
+    );
   },
 };
 
 export const STYLE_RENDERERS: Record<StyleId, RenderStylePlugin> =
-  createStyleRenderersRegistry(cleanVectorPlugin);
+  createStyleRenderersRegistry(cleanVectorPlugin, diagramExplainerPlugin);
 
 export function renderFrameAtTime(
   canvas: HTMLCanvasElement,
@@ -2004,7 +2998,7 @@ export function renderFrameAtTime(
   const metrics = getAspectSafeMetrics(W, H);
 
   if (project.scenes.length === 0) {
-    renderSceneBackground(ctx, W, H, style, 'clean_studio', 0);
+    renderSceneBackground(ctx, W, H, style, 'clean_studio', 0, styleId === 'diagram_explainer');
     ctx.save();
     ctx.fillStyle = style.palette.text_muted;
     ctx.font = `600 40px ${style.fonts.heading}`;
@@ -2079,21 +3073,38 @@ export function renderFrameAtTime(
         ctx.drawImage(prevTransitionCanvas, -W * p, 0);
         ctx.drawImage(currTransitionCanvas, W * (1 - p), 0);
       } else if (transition === 'zoom_through') {
-        const outScale = 1 + 0.14 * p;
+        const tgt = scene.transition_target ?? [0.5, 0.5];
+        const fx = clamp(tgt[0], 0.1, 0.9) * W;
+        const fy = clamp(tgt[1], 0.1, 0.9) * H;
+        const maxR = Math.hypot(Math.max(fx, W - fx), Math.max(fy, H - fy)) * 1.08;
+        const portalR = Math.max(4, maxR * easeOutCubic(p));
+
+        // Zoom outgoing scene into the focal portal target
+        const outScale = 1 + 0.55 * p;
         ctx.save();
-        ctx.globalAlpha = 1 - p;
-        ctx.translate(W / 2, H / 2);
+        ctx.translate(fx, fy);
         ctx.scale(outScale, outScale);
-        ctx.drawImage(prevTransitionCanvas, -W / 2, -H / 2);
+        ctx.drawImage(prevTransitionCanvas, -fx, -fy);
         ctx.restore();
 
-        const inScale = 0.88 + 0.12 * p;
+        // Circular portal reveal of incoming scene
         ctx.save();
-        ctx.globalAlpha = p;
-        ctx.translate(W / 2, H / 2);
-        ctx.scale(inScale, inScale);
-        ctx.drawImage(currTransitionCanvas, -W / 2, -H / 2);
+        ctx.beginPath();
+        ctx.arc(fx, fy, portalR, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(currTransitionCanvas, 0, 0);
         ctx.restore();
+
+        // Crisp glowing portal ring edge
+        if (p > 0.02 && p < 0.96) {
+          ctx.save();
+          ctx.strokeStyle = '#F5A623';
+          ctx.lineWidth = Math.max(3, 14 * (1 - p));
+          ctx.beginPath();
+          ctx.arc(fx, fy, portalR, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
       } else {
         ctx.globalAlpha = 1 - p;
         ctx.drawImage(prevTransitionCanvas, 0, 0);
