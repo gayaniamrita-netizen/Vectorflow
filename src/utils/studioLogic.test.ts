@@ -13,6 +13,7 @@ import {
   getTotalDuration,
   normalizeProject,
   normalizeSvgMarkup,
+  parseGeminiModelsList,
   sanitizeSvgContent,
 } from './studioLogic';
 import { DEFAULT_PROJECT, DEFAULT_STYLE } from './defaults';
@@ -132,4 +133,45 @@ test('buildStrictAIPrompt embeds topic, duration, and style palette colors', () 
   assert.ok(systemPrompt.includes(DEFAULT_STYLE.palette.primary));
   assert.ok(systemPrompt.includes('30 seconds'));
   assert.ok(userPrompt.includes('Solar Power'));
+});
+
+test('parseGeminiModelsList filters generateContent models, strips prefix, dedupes, and sorts', () => {
+  const result = parseGeminiModelsList([
+    {
+      name: 'models/embedding-only',
+      displayName: 'Embedding',
+      supportedGenerationMethods: ['embedContent'],
+    },
+    {
+      name: 'models/gemini-4-neon',
+      displayName: 'Gemini 4 Neon',
+      supportedGenerationMethods: ['generateContent'],
+    },
+    {
+      name: 'models/gemini-helium',
+      displayName: 'Gemini Helium',
+      supportedGenerationMethods: ['generateContent'],
+    },
+    {
+      name: 'models/gemini-helium',
+      displayName: 'Duplicate Helium',
+      supportedGenerationMethods: ['generateContent'],
+    },
+    {
+      name: 'models/gemini-3.5-flash-lite',
+      displayName: 'Gemini 3.5 Flash-Lite',
+      supportedGenerationMethods: ['generateContent'],
+    },
+    {
+      name: 'models/gemma-3-27b-it',
+      displayName: 'Gemma 3 27B',
+      supportedGenerationMethods: ['generateContent'],
+    },
+  ]);
+
+  assert.deepEqual(
+    result.map((m) => m.id),
+    ['gemini-helium', 'gemini-4-neon', 'gemini-3.5-flash-lite', 'gemma-3-27b-it'],
+  );
+  assert.equal(result[0].label, 'gemini-helium — Gemini Helium');
 });

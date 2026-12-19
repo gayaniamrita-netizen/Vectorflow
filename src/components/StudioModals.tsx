@@ -7,17 +7,32 @@ import {
   FolderPlus,
   Music,
   Palette,
+  RefreshCw,
   Sparkles,
   Upload,
   X,
 } from 'lucide-react';
-import type { AIProvider, AISettings, ProjectData, StyleConfig } from '../types/studio';
-import { DEFAULT_PROJECT, DEFAULT_STYLE } from '../utils/defaults';
+import type {
+  AIProvider,
+  AISettings,
+  GeminiModelOption,
+  ProjectData,
+  StyleConfig,
+} from '../types/studio';
+import {
+  DEFAULT_GEMINI_MODELS,
+  DEFAULT_PROJECT,
+  DEFAULT_STYLE,
+  STORAGE_KEYS,
+} from '../utils/defaults';
 import {
   buildStrictAIPrompt,
   copyTextToClipboard,
   extractJsonFromAIResponse,
+  loadJsonStorage,
   normalizeStyle,
+  parseGeminiModelsList,
+  saveJsonStorage,
 } from '../utils/studioLogic';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -298,8 +313,88 @@ export function AIGeneratorModal({
     tone: 'neutral',
   });
   const [isGenerating, setIsGenerating] = useState(false);
+  const [geminiModels, setGeminiModels] = useState<GeminiModelOption[]>(() => {
+    const cached = loadJsonStorage<GeminiModelOption[]>(STORAGE_KEYS.GEMINI_MODELS, []);
+    return Array.isArray(cached) && cached.length > 0 ? cached : [...DEFAULT_GEMINI_MODELS];
+  });
+  const [geminiModelsSource, setGeminiModelsSource] = useState<'default' | 'live'>(() => {
+    const cached = loadJsonStorage<GeminiModelOption[]>(STORAGE_KEYS.GEMINI_MODELS, []);
+    return Array.isArray(cached) && cached.length > 0 ? 'live' : 'default';
+  });
+  const [isLoadingModels, setIsLoadingModels] = useState(false);
+  const [modelsStatus, setModelsStatus] = useState<{ text: string; tone: 'neutral' | 'ok' | 'err' }>({
+    text: '',
+    tone: 'neutral',
+  });
+  const [customGeminiModel, setCustomGeminiModel] = useState(false);
 
   if (!open) return null;
+
+  const handleFetchGeminiModels = async () => {
+    const key = aiSettings.geminiKey.trim();
+    if (!key) {
+      setModelsStatus({
+        text: 'Enter your Gemini API key first to load all available models.',
+        tone: 'err',
+      });
+      return;
+    }
+
+    setIsLoadingModels(true);
+    setModelsStatus({ text: 'Loading models from your Gemini API key...', tone: 'neutral' });
+
+    try {
+      const collected: unknown[] = [];
+      let pageToken = '';
+      let safety = 0;
+
+      do {
+        const params = new URLSearchParams({ key, pageSize: '200' });
+        if (pageToken) params.set('pageToken', pageToken);
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models?${params.toString()}`,
+        );
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+        }
+        const data = (await res.json()) as {
+          models?: unknown[];
+          nextPageToken?: string;
+        };
+        if (Array.isArray(data.models)) {
+          collected.push(...data.models);
+        }
+        pageToken = data.nextPageToken || '';
+        safety += 1;
+      } while (pageToken && safety < 5);
+
+      const parsed = parseGeminiModelsList(collected);
+      if (parsed.length === 0) {
+        throw new Error('No generateContent-compatible models were returned for this API key.');
+      }
+
+      setGeminiModels(parsed);
+      setGeminiModelsSource('live');
+      setCustomGeminiModel(false);
+      saveJsonStorage(STORAGE_KEYS.GEMINI_MODELS, parsed);
+
+      if (!parsed.some((m) => m.id === aiSettings.geminiModel)) {
+        onUpdateSettings({ geminiModel: parsed[0].id });
+      }
+
+      setModelsStatus({
+        text: `Loaded ${parsed.length} models from your API key (cached offline).`,
+        tone: 'ok',
+      });
+    } catch (err) {
+      setModelsStatus({
+        text: `Could not load models: ${(err as Error).message}`,
+        tone: 'err',
+      });
+    } finally {
+      setIsLoadingModels(false);
+    }
+  };
 
   const handleCopyPrompt = async () => {
     const cleanTopic = topic.trim() || 'How Solar Panels Work';
@@ -352,7 +447,7 @@ export function AIGeneratorModal({
         rawText = data.message?.content || data.response || '';
       } else if (aiSettings.provider === 'gemini') {
         if (!aiSettings.geminiKey) throw new Error('Please enter your Gemini API key.');
-        const model = aiSettings.geminiModel || 'gemini-2.5-flash';
+        const model = aiSettings.geminiModel || 'gemini-helium';
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(aiSettings.geminiKey)}`;
         const res = await fetch(url, {
           method: 'POST',
@@ -519,34 +614,113 @@ export function AIGeneratorModal({
             )}
 
             {aiSettings.provider === 'gemini' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="geminiKey" className="block text-[11px] text-slate-400 mb-1">
-                    Gemini API Key (saved locally)
-                  </label>
-                  <input
-                    id="geminiKey"
-                    type="password"
-                    placeholder="AIza..."
-                    value={aiSettings.geminiKey}
-                    onChange={(e) => onUpdateSettings({ geminiKey: e.target.value.trim() })}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
-                  />
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="geminiKey" className="block text-[11px] text-slate-400 mb-1">
+                      Gemini API Key (saved locally)
+                    </label>
+                    <input
+                      id="geminiKey"
+                      type="password"
+                      placeholder="AIza..."
+                      value={aiSettings.geminiKey}
+                      onChange={(e) => onUpdateSettings({ geminiKey: e.target.value.trim() })}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label htmlFor="geminiModel" className="block text-[11px] text-slate-400">
+                        Model{' '}
+                        <span className="text-slate-500">
+                          ({geminiModels.length} {geminiModelsSource === 'live' ? 'from key' : 'built-in'})
+                        </span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setCustomGeminiModel((v) => !v)}
+                        className="text-[11px] text-indigo-300 hover:text-indigo-200 transition"
+                      >
+                        {customGeminiModel ? 'Use list' : 'Custom ID'}
+                      </button>
+                    </div>
+                    {customGeminiModel ? (
+                      <input
+                        id="geminiModel"
+                        type="text"
+                        placeholder="e.g., gemini-helium"
+                        value={aiSettings.geminiModel}
+                        onChange={(e) => onUpdateSettings({ geminiModel: e.target.value.trim() })}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-indigo-500"
+                      />
+                    ) : (
+                      <select
+                        id="geminiModel"
+                        value={aiSettings.geminiModel}
+                        onChange={(e) => onUpdateSettings({ geminiModel: e.target.value })}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                      >
+                        {!geminiModels.some((m) => m.id === aiSettings.geminiModel) &&
+                          aiSettings.geminiModel && (
+                            <option value={aiSettings.geminiModel}>
+                              {aiSettings.geminiModel} (Current selection)
+                            </option>
+                          )}
+                        {geminiModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <label htmlFor="geminiModel" className="block text-[11px] text-slate-400 mb-1">
-                    Model
-                  </label>
-                  <select
-                    id="geminiModel"
-                    value={aiSettings.geminiModel}
-                    onChange={(e) => onUpdateSettings({ geminiModel: e.target.value })}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
-                  >
-                    <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-                    <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-                    <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-                  </select>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isLoadingModels}
+                      onClick={() => void handleFetchGeminiModels()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-60 border border-slate-700 text-xs font-medium text-slate-100 transition whitespace-nowrap"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${isLoadingModels ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>{isLoadingModels ? 'Loading...' : 'Load All Models From Key'}</span>
+                    </button>
+                    {geminiModelsSource === 'live' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGeminiModels([...DEFAULT_GEMINI_MODELS]);
+                          setGeminiModelsSource('default');
+                          saveJsonStorage(STORAGE_KEYS.GEMINI_MODELS, []);
+                          setModelsStatus({
+                            text: 'Reset to built-in Gemini model list.',
+                            tone: 'neutral',
+                          });
+                        }}
+                        className="text-[11px] text-slate-400 hover:text-slate-200 transition"
+                      >
+                        Reset list
+                      </button>
+                    )}
+                  </div>
+                  {modelsStatus.text && (
+                    <p
+                      className={`text-[11px] ${
+                        modelsStatus.tone === 'ok'
+                          ? 'text-emerald-400'
+                          : modelsStatus.tone === 'err'
+                            ? 'text-rose-400'
+                            : 'text-slate-400'
+                      }`}
+                    >
+                      {modelsStatus.text}
+                    </p>
+                  )}
                 </div>
               </div>
             )}

@@ -111,3 +111,10 @@ export interface SceneAtTimeResult {
   startTime: number;
   duration: number;
 }
+
+export interface GeminiModelOption {
+  id: string;
+  label: string;
+  description?: string;
+}
+

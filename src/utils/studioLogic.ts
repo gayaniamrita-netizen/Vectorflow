@@ -1,5 +1,6 @@
 import type {
   AnimationType,
+  GeminiModelOption,
   Placement,
   ProjectData,
   SceneAtTimeResult,
@@ -346,4 +347,58 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+interface RawGeminiModel {
+  name?: string;
+  displayName?: string;
+  description?: string;
+  supportedGenerationMethods?: string[];
+}
+
+export function parseGeminiModelsList(rawModels: unknown): GeminiModelOption[] {
+  if (!Array.isArray(rawModels)) return [];
+
+  const seen = new Set<string>();
+  const parsed: GeminiModelOption[] = [];
+
+  for (const item of rawModels) {
+    if (!item || typeof item !== 'object') continue;
+    const m = item as RawGeminiModel;
+    const methods = Array.isArray(m.supportedGenerationMethods)
+      ? m.supportedGenerationMethods
+      : [];
+    if (!methods.includes('generateContent')) continue;
+
+    const rawName = String(m.name || '').trim();
+    const id = rawName.replace(/^models\//, '');
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+
+    const displayName = String(m.displayName || '').trim();
+    const label = displayName && displayName.toLowerCase() !== id.toLowerCase()
+      ? `${id} — ${displayName}`
+      : id;
+
+    parsed.push({
+      id,
+      label,
+      description: m.description ? String(m.description).trim() : undefined,
+    });
+  }
+
+  return parsed.sort((a, b) => {
+    const rank = (id: string) => {
+      if (id === 'gemini-helium') return 0;
+      if (id.startsWith('gemini-4-')) return 1;
+      if (id.startsWith('gemini-3.5-')) return 2;
+      if (id.startsWith('gemini-3')) return 3;
+      if (id.startsWith('gemini-2.5-')) return 4;
+      if (id.startsWith('gemini-')) return 5;
+      return 6;
+    };
+    const diff = rank(a.id) - rank(b.id);
+    if (diff !== 0) return diff;
+    return a.id.localeCompare(b.id);
+  });
 }

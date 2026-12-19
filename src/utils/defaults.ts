@@ -1,6 +1,7 @@
 import type {
   AISettings,
   AnimationType,
+  GeminiModelOption,
   ProjectData,
   StyleConfig,
   TemplateType,
@@ -10,7 +11,17 @@ export const STORAGE_KEYS = {
   STYLE: 'efv_style_json_v1',
   PROJECT: 'efv_project_json_v1',
   AI: 'efv_ai_settings_v1',
+  GEMINI_MODELS: 'efv_gemini_models_v1',
 } as const;
+
+export const DEFAULT_GEMINI_MODELS: ReadonlyArray<GeminiModelOption> = [
+  { id: 'gemini-helium', label: 'gemini-helium (Fast & Balanced — Default)' },
+  { id: 'gemini-4-hydrogen', label: 'gemini-4-hydrogen (Fast Reasoning)' },
+  { id: 'gemini-3.5-flash-lite', label: 'gemini-3.5-flash-lite (Ultra-Fast & Light)' },
+  { id: 'gemini-4-neon', label: 'gemini-4-neon (Pro — Complex Coding & SVGs)' },
+  { id: 'gemini-4-argon', label: 'gemini-4-argon (Advanced Reasoning)' },
+  { id: 'gemini-4-carbon', label: 'gemini-4-carbon (Deep Reasoning)' },
+];
 
 export const DEFAULT_STYLE: StyleConfig = {
   name: 'Slate Indigo Flat Vector',
@@ -177,7 +188,7 @@ export const DEFAULT_AI_SETTINGS: AISettings = {
   ollamaUrl: 'http://localhost:11434',
   ollamaModel: 'llama3.2',
   geminiKey: '',
-  geminiModel: 'gemini-2.5-flash',
+  geminiModel: 'gemini-helium',
   openaiUrl: 'https://api.openai.com/v1',
   openaiKey: '',
   openaiModel: 'gpt-4o-mini',
