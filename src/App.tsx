@@ -254,9 +254,14 @@ export default function App() {
 
   // Sync SVG image cache & redraw
   useEffect(() => {
-    syncSvgCache(svgCacheRef.current, projectData.assets, () => {
-      drawNow(timeRef.current);
-    });
+    syncSvgCache(
+      svgCacheRef.current,
+      projectData.assets,
+      () => {
+        drawNow(timeRef.current);
+      },
+      projectData.scenes,
+    );
     drawNow(timeRef.current);
   }, [projectData, styleConfig, styleId, drawNow]);
 
@@ -504,7 +509,12 @@ export default function App() {
       const start = normalized.scenes.length > 0 ? Math.min(0.65, normalized.scenes[0].duration_sec) : 0;
       timeRef.current = start;
       setCurrentTime(start);
-      syncSvgCache(svgCacheRef.current, normalized.assets, () => drawNow(timeRef.current));
+      syncSvgCache(
+        svgCacheRef.current,
+        normalized.assets,
+        () => drawNow(timeRef.current),
+        normalized.scenes,
+      );
       drawNow(start);
     },
     [drawNow, pausePlayback],
@@ -718,7 +728,7 @@ export default function App() {
               beat_role: 'Opening Moment',
               transition: 'fade',
               camera: 'wide',
-              background_theme: 'mountain_sky',
+              background_theme: 'clean_studio',
               heading: 'Opening Beat',
               subtext: '',
               narration: 'Start telling your visual story here and watch captions sync automatically.',

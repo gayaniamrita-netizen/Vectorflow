@@ -186,7 +186,7 @@ function drawLayeredBackground(rc: SceneRenderContext): void {
     return;
   }
 
-  if (bgTheme === 'surveying_grid') {
+  if (bgTheme === 'graph_paper') {
     // Vintage cartography parchment backdrop
     c.save();
     c.fillStyle = 'rgba(244, 232, 204, 0.14)';

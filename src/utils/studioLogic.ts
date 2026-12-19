@@ -135,6 +135,24 @@ export function normalizeSvgMarkup(rawSvg: string, width = 400, height = 400): s
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="${width}" height="${height}">${content}</svg>`;
 }
 
+/**
+ * Normalizes a scene-level custom backdrop SVG while preserving its authored viewBox
+ * when present (defaulting to wide 16:9 1920x1080) and using cover framing so it fills
+ * both 16:9 and 9:16 canvases without distortion.
+ */
+export function normalizeBackdropSvgMarkup(rawSvg: string): string {
+  const cleaned = sanitizeSvgContent(rawSvg);
+  if (!cleaned) return '';
+  if (/^<svg[\s>]/i.test(cleaned)) {
+    const viewBoxMatch = cleaned.match(/\bviewBox\s*=\s*["']([^"']+)["']/i);
+    const innerMatch = cleaned.match(/^<svg[^>]*>([\s\S]*)<\/svg>$/i);
+    const viewBox = viewBoxMatch ? viewBoxMatch[1].trim() : '0 0 1920 1080';
+    const inner = innerMatch ? innerMatch[1] : cleaned;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" width="1920" height="1080" preserveAspectRatio="xMidYMid slice">${inner}</svg>`;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080" preserveAspectRatio="xMidYMid slice">${cleaned}</svg>`;
+}
+
 export function normalizeStyle(raw: unknown): StyleConfig {
   const obj = raw && typeof raw === 'object' ? (raw as Partial<StyleConfig>) : {};
   return {
@@ -175,64 +193,121 @@ function isValidAnimation(val: unknown): val is AnimationType {
   return ANIMATIONS.some((a) => a.value === val);
 }
 
+function normalizeBackgroundThemeAlias(val: unknown): BackgroundTheme | undefined {
+  if (typeof val !== 'string') return undefined;
+  const trimmed = val.trim();
+  if (trimmed === 'surveying_grid') return 'graph_paper';
+  return isValidBackgroundTheme(trimmed) ? trimmed : undefined;
+}
+
 export function resolveBackgroundTheme(
   scene: Pick<SceneItem, 'background_theme' | 'template' | 'heading' | 'subtext' | 'narration'>,
+  styleId?: import('../types/studio').StyleId,
 ): ResolvedBackgroundTheme {
-  if (
-    scene.background_theme &&
-    scene.background_theme !== 'auto' &&
-    isValidBackgroundTheme(scene.background_theme)
-  ) {
-    return scene.background_theme;
+  const normalizedExplicit = normalizeBackgroundThemeAlias(scene.background_theme);
+  if (normalizedExplicit && normalizedExplicit !== 'auto') {
+    return normalizedExplicit;
   }
 
   const hay = `${scene.heading} ${scene.subtext} ${scene.narration}`.toLowerCase();
 
-  // Tunnel / underground rock cross-section
+  // 1. Tunnel / underground rock cross-section (strictly subterranean)
   if (
-    /(tunnel|underground|bore|boring|tbm|drill|excavat|rock strata|geolog|cavern|mine|subway|උමග|උමං|පාෂාණ|භූගත|විදුම්)/.test(
+    /(tunnel|underground|bore|boring|tbm|drill|excavat|rock strata|geolog|cavern|subway|\bmine\b|mining|උමග|උමං|පාෂාණ|භූගත|විදුම්|පතල්)/.test(
       hay,
     )
   ) {
     return 'tunnel_rock';
   }
 
-  // Surveying / optical / laser / coordinate grid
+  // 2. Space / orbital / satellites / astronomy physics
   if (
-    /(survey|total station|prism|theodolite|coordinate|laser|align|topo|blueprint|grid|gps|gnss|satellite|radar|මිනුම්|ප්‍රිස්ම|ලේසර්|චන්ද්‍රිකා|සිතියම්|ජාල)/.test(
+    /(space|orbit|orbital|satellite|gnss|gps|planet|mars|jupiter|saturn|galaxy|cosmic|cosmos|astronaut|rocket|solar system|gravity|universe|nebula|comet|asteroid|අභ්‍යවකාශ|චන්ද්‍රිකා|කක්ෂ|ග්‍රහලෝක|රොකට්|ගුරුත්ව)/.test(
       hay,
     )
   ) {
-    return 'surveying_grid';
+    return 'space_orbit';
   }
 
-  // Mountain / sky / outdoor terrain
+  // 3. Ocean / sea voyages / naval / climate water topics
   if (
-    /(mountain|hill|valley|sky|cloud|outdoor|terrain|ridge|summit|landscape|highway|bridge|forest|කඳු|කන්ද|අහස|පරිසර)/.test(
+    /(ocean|sea|ship|sail|voyage|columbus|naval|navy|boat|harbor|harbour|port|island|wave|coast|tsunami|submarine|tide|marine|climate|fleet|pirate|anchor|සාගර|මුහුද|නැව|නාවික|යාත්‍රා|දූපත|රළ|වෙරළ|ජලය)/.test(
       hay,
     )
   ) {
-    return 'mountain_sky';
+    return 'ocean_horizon';
   }
 
-  // Top-down / clean conceptual schematics
+  // 4. Night sky / moon / stars / evening mystery
   if (
-    /(top-down|schematic|compass|globe|concept diagram|minimal white|orbit diagram|රූප සටහන)/.test(
+    /(night|midnight|moon|crescent|\bstars?\b|astronomy|telescope|constellation|eclipse|twilight|dusk|evening|starlight|රාත්‍රි|රෑ|සඳ|හඳ|තරු|තාරකා|චන්ද්‍ර)/.test(
+      hay,
+    )
+  ) {
+    return 'night_sky';
+  }
+
+  // 5. Split comparison template or explicit compare keywords
+  if (
+    scene.template === 'split_comparison' ||
+    /(\bvs\.?\b|versus|compare|comparison|before.+after|සංසන්දන)/.test(hay)
+  ) {
+    return 'comparison_backdrop';
+  }
+
+  // 6. Surveying / math / measurements / angles / timelines / errors / data
+  if (
+    /(survey|total station|prism|theodolite|coordinate|laser|align|topo|blueprint|grid|radar|math|equation|formula|angle|degree|percent|chart|graph|data|timeline|error|mistake|drift|measure|metric|calculate|number|ratio|statistic|මිනුම්|ප්‍රිස්ම|ලේසර්|ජාල|ගණිත|කෝණ|ප්‍රස්තාර|දත්ත|කාලරේඛා|වරද|සංඛ්‍යා)/.test(
+      hay,
+    )
+  ) {
+    return 'graph_paper';
+  }
+
+  // 7. Pure white diagram canvas for maps, globes, compasses, schematics
+  if (
+    /(top-down|schematic|compass|globe|world map|\bmap\b|diagram|minimal white|flowchart|icon|symbol|සිතියම්|මාලිමා|රූප සටහන|සංකේත)/.test(
       hay,
     )
   ) {
     return 'minimal_white';
   }
 
-  // Split comparison template or explicit compare keywords
+  // 8. Mountain / alpine peaks (ONLY explicit mountain keywords — never generic sky/outdoor!)
   if (
-    scene.template === 'split_comparison' ||
-    /(vs\.?|versus|compare|comparison|before.+after|සංසන්දන)/.test(hay)
+    /(mountain|peak|summit|alps|alpine|everest|volcano|cliff|himalaya|කන්ද|කඳු|කඳුකර)/.test(hay)
   ) {
-    return 'comparison_backdrop';
+    return 'mountain_sky';
   }
 
-  return 'clean_studio';
+  // 9. City / urban / economy / transport / society
+  if (
+    /(city|urban|skyline|traffic|street|highway|economy|economic|market|bank|stock|society|building|tower|downtown|metro|transport|train|bus|bridge|factory|industry|නගර|වීදි|මාර්ග|ආර්ථික|වෙළඳ|සමාජ|ගොඩනැගිලි|ප්‍රවාහන|පාලම)/.test(
+      hay,
+    )
+  ) {
+    return 'city_skyline';
+  }
+
+  // 10. Interior room / lab / office / classroom / historical indoor
+  if (
+    /(room|office|\blab\b|laboratory|experiment|classroom|school|library|museum|court|hospital|workshop|studio|house|home|indoor|desk|window|kitchen|hall|dna|microscope|කාමර|කාර්යාල|විද්‍යාගාර|පරීක්ෂණ|පාසල්|ගෙදර|ගෘහස්ථ)/.test(
+      hay,
+    )
+  ) {
+    return 'interior_room';
+  }
+
+  // 11. Generic daylight outdoor (sky, cloud, horizon, path, park, village — NO giant mountain)
+  if (
+    /(sky|cloud|outdoor|sun|sunny|daylight|terrain|landscape|horizon|path|road|park|field|meadow|garden|walk|forest|tree|village|අහස|පරිසර|එළිමහන්|හිරු|වලාකුළු|මාවත|ගම්මාන)/.test(
+      hay,
+    )
+  ) {
+    return 'daylight_outdoor';
+  }
+
+  return styleId === 'diagram_explainer' ? 'graph_paper' : 'clean_studio';
 }
 
 export function classifyAssetCategory(assetId: string, label = ''): AssetCategory {
@@ -681,7 +756,11 @@ export function normalizeProject(raw: unknown): ProjectData {
       camera_keyframes: camera_keyframes && camera_keyframes.length > 0 ? camera_keyframes : undefined,
       show_heading_overlay:
         typeof s.show_heading_overlay === 'boolean' ? s.show_heading_overlay : undefined,
-      background_theme: isValidBackgroundTheme(rawBg) ? rawBg : 'auto',
+      background_theme: normalizeBackgroundThemeAlias(rawBg) ?? 'auto',
+      custom_background_svg:
+        typeof s.custom_background_svg === 'string' && sanitizeSvgContent(s.custom_background_svg).trim()
+          ? sanitizeSvgContent(s.custom_background_svg)
+          : undefined,
       palette_mood:
         rawMood && validMoods.includes(rawMood)
           ? (rawMood as import('../types/studio').PaletteMood)
@@ -1349,7 +1428,8 @@ Return ONLY valid JSON (no markdown fences, no commentary) matching this exact s
         { "t": 2.2, "x": 0.42, "y": 0.54, "zoom": 1.65, "ease": "inOutCubic", "sfx": "whoosh" },
         { "t": 4.8, "x": 0.5, "y": 0.5, "zoom": 1.0, "ease": "inOutCubic" }
       ],
-      "background_theme": "mountain_sky | surveying_grid | tunnel_rock | minimal_white | comparison_backdrop",
+      "background_theme": "clean_studio | graph_paper | minimal_white | daylight_outdoor | mountain_sky | ocean_horizon | night_sky | space_orbit | city_skyline | interior_room | tunnel_rock | comparison_backdrop",
+      "custom_background_svg": "Optional calm, wide flat-vector SVG backdrop (viewBox 0 0 1920 1080) ONLY when no preset fits the unique setting (e.g., royal court, desert dunes, jungle, ancient port, DNA lab, factory, circuit board).",
       "caption_style": "kinetic_minimal",
       "heading": "",
       "narration": "Natural spoken story narration timed for this beat.",
@@ -1413,7 +1493,12 @@ STRICT MOTION-GRAPHICS & DIAGRAM CRAFT RULES:
 1. UNIFIED DARK-STROKE SVG GRAMMAR: Every foreground SVG asset in "assets" MUST use rounded dark outlines: stroke="#1E2024" stroke-width="4" stroke-linejoin="round" stroke-linecap="round", clean muted flat fills, and multi-part silhouettes (hardhats + reflective vest stripes, tripod legs + scope + lens, rock strata lines). Never emit unstroked geometric blobs.
 2. PACING RULE (NO DEAD FRAMES > 2.5s): Every beat MUST trigger at least one visual change at least every 2.5 seconds (a camera_keyframes move, an enter_at placement/callout reveal, a DiagramOverlay draw, or a hud_card update).
 3. CAMERA RHYTHM RULE: Any scene longer than 3 seconds MUST include "camera_keyframes": establish wide (zoom: 1.0) → smoothly zoom & pan to active subject (zoom: 1.5–2.2) → pull back (zoom: 1.0).
-4. BACKGROUND VARIETY RULE: Never repeat the same "background_theme" for more than 2 consecutive scenes. Switch purposefully: "mountain_sky" (outdoors), "surveying_grid" (numbers, angles, precision comparisons), "tunnel_rock" (dark subterranean cutaways), "minimal_white" (top-down diagrams, compasses, globe comparisons).
+4. STRICT TOPIC-MATCHED BACKGROUND RULE:
+   - Explicitly set "background_theme" on EVERY scene (NEVER leave it "auto").
+   - Do NOT use "mountain_sky" unless the narration is literally about mountains, peaks, or digging through a mountain!
+   - Pick the preset matching each beat's real world: "ocean_horizon" (sea/ships/voyages/climate), "space_orbit" (satellites/planets/GPS/physics), "night_sky" (night/moon/astronomy/mystery), "city_skyline" (urban/economy/transport/society), "interior_room" (labs/offices/classrooms/historical interiors), "daylight_outdoor" (general sunny outdoor scenes/hills/roads/villages), "tunnel_rock" (underground/mining/tunnels/geology), "graph_paper" (numbers/angles/timelines/math/errors/data), "minimal_white" (maps/globes/compasses/schematics), "comparison_backdrop" (A vs B splits), or "clean_studio" (neutral explainer).
+   - For unique niche settings not covered by presets (royal court, desert, jungle, ancient port, hospital, factory, circuit board, pirate deck, DNA helix), provide a clean, calm, wide flat-vector SVG in "custom_background_svg" using muted low-contrast colors so foreground dark-outlined assets pop cleanly.
+   - Never repeat the exact same "background_theme" for more than 2 consecutive scenes; switch to "graph_paper" or "minimal_white" whenever showing numbers, angles, timelines, maps, or error comparisons.
 5. CLEAN CANVAS RULE: Set "show_heading_overlay": false on "story_beat" scenes and leave "heading" empty unless essential. Communicate concepts visually with 1–2 concise label callout pills (1–3 words) positioned via "anchor_offset" and "pill_offset" so they never collide or cover subjects.
 6. PROGRESSIVE VISUAL EXPLANATION: Use "overlays" (dashed_beam, dimension_bar, progress_mask, angle_arc, target_reticle, status_check, status_error) with staggered "enter_at" times synced directly to narration beats. Use "transition_target" on "zoom_through" portal cuts.
 7. MICRO-SFX DISCIPLINE: Assign subtle contextual "sfx" cues ("pop", "whoosh", "tick", "chime", "hit") to key placements, camera zooms, and overlay reveals.

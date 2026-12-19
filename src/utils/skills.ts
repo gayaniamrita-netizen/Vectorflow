@@ -218,7 +218,7 @@ export const BUILTIN_SKILLS: SkillDefinition[] = [
         source: 'VectorFlow Core',
         summary: 'Continuous visual scenes instead of rigid slide templates.',
         rules: [
-          'Full-bleed scene-matched backgrounds (mountain_sky, tunnel_rock, surveying_grid, comparison_backdrop, clean_studio).',
+          'Full-bleed topic-matched backgrounds (clean_studio, graph_paper, minimal_white, daylight_outdoor, ocean_horizon, night_sky, space_orbit, city_skyline, interior_room, mountain_sky, tunnel_rock, comparison_backdrop).',
           'Minimal on-screen callout text; smooth cut, fade, pan_left, and zoom_through transitions.',
         ],
       },
@@ -447,7 +447,7 @@ export function generatePuppetcastOfflineProject(
       narration: isSi
         ? `${topic} ගැන සෑම දෙනාම විශ්වාස කළ දේ එක් රැයකින් වෙනස් විය.`
         : `Everyone swore ${topic.toLowerCase()} could never happen until one quiet morning proved them wrong.`,
-      theme: 'mountain_sky',
+      theme: 'auto',
       mood: 'morning',
       weather: 'none',
       camera: 'wide',
@@ -467,7 +467,7 @@ export function generatePuppetcastOfflineProject(
       narration: isSi
         ? 'එකම එක් සැලසුම්කරුවෙක් පමණක් පැරණි වාර්තා දෙස යළි බලා අවදානම දුටුවේය.'
         : 'Only one observer checked the numbers twice and noticed a quiet warning no one else wanted to hear.',
-      theme: 'surveying_grid',
+      theme: 'graph_paper',
       mood: 'noon',
       weather: 'none',
       camera: 'medium',
@@ -487,7 +487,7 @@ export function generatePuppetcastOfflineProject(
       narration: isSi
         ? 'නගරයේ පිරිස වෙනසක් නොදැක සිටියදී, ඉලක්කම් භයානක ලෙස ඉහළ යන්නට පටන් ගත්තේය.'
         : 'While crowds kept moving as usual, every fresh reading climbed past the margin meant to keep them safe.',
-      theme: 'mountain_sky',
+      theme: 'city_skyline',
       mood: 'peach',
       weather: 'wind',
       camera: 'slow_zoom_in',
@@ -507,7 +507,7 @@ export function generatePuppetcastOfflineProject(
       narration: isSi
         ? 'හදිසියේම කාලගුණය සහ සංඥා දැඩි වෙමින් සැබෑ පරීක්ෂාව ආරම්භ විය.'
         : 'Then the sky darkened, the wind turned sharp, and the warning beacon cut through the dusk.',
-      theme: 'tunnel_rock',
+      theme: 'night_sky',
       mood: 'violet_storm',
       weather: 'storm',
       camera: 'close_up',
@@ -527,7 +527,7 @@ export function generatePuppetcastOfflineProject(
       narration: isSi
         ? 'සියල්ල අවිනිශ්චිත වූ මොහොතේ, සැබෑ ධෛර්යය පෙනුණේ මිනිසුන් එකට නැගී සිටි විටය.'
         : 'When every backup plan failed at once, quick choices inside that narrow window made the difference.',
-      theme: 'tunnel_rock',
+      theme: 'interior_room',
       mood: 'night',
       weather: 'rain',
       camera: 'pan_left',
@@ -548,7 +548,7 @@ export function generatePuppetcastOfflineProject(
       narration: isSi
         ? 'පසුදා උදෑසන සිදුවීමෙන් ඉගෙනගත් පාඩම් නව නීති සහ ආරක්ෂක ක්‍රම බවට පත් විය.'
         : 'By dawn, the quiet lesson left behind rewrote the rulebook for everyone who followed.',
-      theme: 'mountain_sky',
+      theme: 'daylight_outdoor',
       mood: 'rose_dawn',
       weather: 'none',
       camera: 'wide',
@@ -567,7 +567,7 @@ export function generatePuppetcastOfflineProject(
       narration: isSi
         ? `${topic} අපට පෙන්වා දුන්නේ කුඩා අනතුරු ඇඟවීම් කිසිදා නොසලකා නොහැරිය යුතු බවයි.`
         : `Years later, people still tell the story of ${topic.toLowerCase()} because the smallest warning spoke loudest first.`,
-      theme: 'mountain_sky',
+      theme: 'minimal_white',
       mood: 'gold',
       weather: 'none',
       camera: 'slow_zoom_in',
@@ -590,7 +590,7 @@ export function generatePuppetcastOfflineProject(
     beat_role: b.role,
     transition: b.transition,
     camera: b.camera,
-    background_theme: b.theme,
+    background_theme: b.theme === 'auto' ? 'auto' : b.theme,
     palette_mood: b.mood,
     weather: b.weather,
     hud_card: b.hud_card,

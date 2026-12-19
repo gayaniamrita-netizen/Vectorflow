@@ -90,7 +90,7 @@ function drawWhiteboardBackground(rc: SceneRenderContext): Point2D | null {
       drawWobblyLine(c, 32, H * 0.3 + i * 38, 120, H * 0.26 + i * 38, seed + 30 + i, bgProg, 1.5);
       drawWobblyLine(c, W - 120, H * 0.26 + i * 38, W - 32, H * 0.3 + i * 38, seed + 50 + i, bgProg, 1.5);
     }
-  } else if (bgTheme === 'surveying_grid') {
+  } else if (bgTheme === 'graph_paper') {
     c.strokeStyle = 'rgba(37, 99, 235, 0.24)';
     c.lineWidth = 2;
     for (let y = H * 0.22; y < H * 0.78; y += 84) {

@@ -19,6 +19,7 @@ import {
   easeOutExpo,
   getEffectiveFontFamily,
   getSceneAtTime,
+  normalizeBackdropSvgMarkup,
   normalizeSvgMarkup,
   resolveBackgroundTheme,
   splitCaptionWords,
@@ -39,19 +40,35 @@ export interface SvgCacheEntry {
   loaded: boolean;
 }
 
+export function getCustomBackgroundCacheKey(sceneId: string): string {
+  return `__bg__:${sceneId}`;
+}
+
 export function syncSvgCache(
   cache: Map<string, SvgCacheEntry>,
   assets: Record<string, string>,
   onLoad: () => void,
+  scenes?: SceneItem[],
 ): void {
-  const currentKeys = new Set(Object.keys(assets));
-  for (const cachedKey of cache.keys()) {
-    if (!currentKeys.has(cachedKey)) cache.delete(cachedKey);
+  const desiredEntries = new Map<string, string>();
+  for (const [assetId, rawSvg] of Object.entries(assets)) {
+    desiredEntries.set(assetId, normalizeSvgMarkup(rawSvg, 400, 400));
+  }
+  if (scenes && scenes.length > 0) {
+    for (const sc of scenes) {
+      if (sc.custom_background_svg && sc.custom_background_svg.trim()) {
+        const bgSvg = normalizeBackdropSvgMarkup(sc.custom_background_svg);
+        if (bgSvg) desiredEntries.set(getCustomBackgroundCacheKey(sc.id), bgSvg);
+      }
+    }
   }
 
-  for (const [assetId, rawSvg] of Object.entries(assets)) {
-    const fullSvg = normalizeSvgMarkup(rawSvg, 400, 400);
-    const existing = cache.get(assetId);
+  for (const cachedKey of cache.keys()) {
+    if (!desiredEntries.has(cachedKey)) cache.delete(cachedKey);
+  }
+
+  for (const [entryKey, fullSvg] of desiredEntries.entries()) {
+    const existing = cache.get(entryKey);
     if (existing && existing.svgMarkup === fullSvg) continue;
 
     const encoded = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(fullSvg)));
@@ -62,7 +79,7 @@ export function syncSvgCache(
       onLoad();
     };
     img.src = encoded;
-    cache.set(assetId, entry);
+    cache.set(entryKey, entry);
   }
 }
 
@@ -1205,6 +1222,7 @@ function renderDiagramTunnelCutaway(
   c: CanvasRenderingContext2D,
   W: number,
   H: number,
+  localTime = 0,
 ): void {
   // Dark subterranean cutaway strata (#3E3730 -> #26221E)
   const rockGrad = c.createLinearGradient(0, 0, 0, H);
@@ -1240,12 +1258,13 @@ function renderDiagramTunnelCutaway(
   c.lineTo(W, botY);
   c.stroke();
 
-  // Warm glowing ceiling lamps spaced horizontally
+  // Warm glowing ceiling lamps with subtle soft flicker
   const lampCount = W > H ? 7 : 4;
   for (let i = 0; i < lampCount; i++) {
     const lx = ((i + 0.5) / lampCount) * W;
-    const cone = c.createRadialGradient(lx, topY + 12, 6, lx, topY + 110, 175);
-    cone.addColorStop(0, 'rgba(253, 224, 71, 0.22)');
+    const flicker = 0.92 + 0.08 * Math.sin(localTime * 3.1 + i * 2.1);
+    const cone = c.createRadialGradient(lx, topY + 12, 6, lx, topY + 110, 175 * flicker);
+    cone.addColorStop(0, `rgba(253, 224, 71, ${(0.22 * flicker).toFixed(3)})`);
     cone.addColorStop(1, 'rgba(253, 224, 71, 0)');
     c.fillStyle = cone;
     c.fillRect(lx - 180, topY, 360, botY - topY);
@@ -1291,6 +1310,461 @@ function renderDiagramComparisonBackdrop(c: CanvasRenderingContext2D, W: number,
   c.setLineDash([]);
 }
 
+function renderDaylightOutdoorBackground(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  localTime: number,
+  isLight: boolean,
+): void {
+  const skyGrad = c.createLinearGradient(0, 0, 0, H * 0.74);
+  if (isLight) {
+    skyGrad.addColorStop(0, '#DBEAFE');
+    skyGrad.addColorStop(1, '#F8FAFC');
+  } else {
+    skyGrad.addColorStop(0, '#1E3A5F');
+    skyGrad.addColorStop(1, '#3B6E9C');
+  }
+  c.fillStyle = skyGrad;
+  c.fillRect(0, 0, W, H);
+
+  // Soft pulsing sun disc
+  const sunX = W * 0.78;
+  const sunY = H * 0.21;
+  const sunPulse = 1 + Math.sin(localTime * 1.4) * 0.05;
+  const sunGlow = c.createRadialGradient(sunX, sunY, 16, sunX, sunY, 190 * sunPulse);
+  sunGlow.addColorStop(0, isLight ? 'rgba(253, 224, 71, 0.45)' : 'rgba(253, 224, 71, 0.28)');
+  sunGlow.addColorStop(1, 'rgba(253, 224, 71, 0)');
+  c.fillStyle = sunGlow;
+  c.fillRect(0, 0, W, H);
+  c.beginPath();
+  c.arc(sunX, sunY, 44, 0, Math.PI * 2);
+  c.fillStyle = '#FDE047';
+  c.fill();
+
+  // Gently drifting flat clouds (stroke-free for visual calm)
+  const drift1 = ((localTime * 11) % (W + 340)) - 190;
+  const drift2 = ((localTime * 6.5 + W * 0.46) % (W + 340)) - 190;
+  const cloudCol = isLight ? 'rgba(255, 255, 255, 0.88)' : 'rgba(241, 245, 249, 0.26)';
+  drawFlatCloud(c, drift1, H * 0.16, 195, cloudCol);
+  drawFlatCloud(c, drift2, H * 0.26, 150, cloudCol);
+
+  // Low subtle rolling horizon hills (intentionally calm — NO giant mountain peak)
+  const horizonY = H * 0.71;
+  c.fillStyle = isLight ? '#CBD5E1' : '#254259';
+  c.beginPath();
+  c.moveTo(0, horizonY);
+  c.quadraticCurveTo(W * 0.28, horizonY - H * 0.055, W * 0.56, horizonY - H * 0.015);
+  c.quadraticCurveTo(W * 0.82, horizonY - H * 0.06, W, horizonY - H * 0.02);
+  c.lineTo(W, H);
+  c.lineTo(0, H);
+  c.closePath();
+  c.fill();
+
+  c.fillStyle = isLight ? '#D9F99D' : '#1E3A2F';
+  c.beginPath();
+  c.moveTo(0, horizonY + H * 0.01);
+  c.quadraticCurveTo(W * 0.36, horizonY - H * 0.02, W * 0.7, horizonY + H * 0.02);
+  c.quadraticCurveTo(W * 0.88, horizonY - H * 0.01, W, horizonY + H * 0.01);
+  c.lineTo(W, H);
+  c.lineTo(0, H);
+  c.closePath();
+  c.fill();
+
+  // Clean flat ground strip
+  c.fillStyle = isLight ? '#E2E8F0' : '#172821';
+  c.fillRect(0, horizonY + H * 0.03, W, H);
+  c.strokeStyle = isLight ? '#94A3B8' : 'rgba(148, 163, 184, 0.35)';
+  c.lineWidth = 2.5;
+  c.beginPath();
+  c.moveTo(0, horizonY + H * 0.03);
+  c.lineTo(W, horizonY + H * 0.03);
+  c.stroke();
+}
+
+function renderOceanHorizonBackground(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  localTime: number,
+  isLight: boolean,
+): void {
+  const horizonY = H * 0.56;
+  const skyGrad = c.createLinearGradient(0, 0, 0, horizonY);
+  if (isLight) {
+    skyGrad.addColorStop(0, '#BAE6FD');
+    skyGrad.addColorStop(1, '#F0F9FF');
+  } else {
+    skyGrad.addColorStop(0, '#102A43');
+    skyGrad.addColorStop(1, '#2B6CB0');
+  }
+  c.fillStyle = skyGrad;
+  c.fillRect(0, 0, W, horizonY + 12);
+
+  // Soft horizon sun reflection orb
+  const sunX = W * 0.52;
+  const sunY = horizonY - H * 0.09;
+  const sunGlow = c.createRadialGradient(sunX, sunY, 12, sunX, sunY, 190);
+  sunGlow.addColorStop(0, isLight ? 'rgba(253, 224, 71, 0.52)' : 'rgba(251, 191, 36, 0.3)');
+  sunGlow.addColorStop(1, 'rgba(253, 224, 71, 0)');
+  c.fillStyle = sunGlow;
+  c.fillRect(0, 0, W, horizonY + 40);
+  c.beginPath();
+  c.arc(sunX, sunY, 44, 0, Math.PI * 2);
+  c.fillStyle = isLight ? '#FEF08A' : '#FDE68A';
+  c.fill();
+
+  // Slowly drifting ocean clouds
+  const c1 = ((localTime * 10) % (W + 340)) - 180;
+  const c2 = ((localTime * 6 + W * 0.52) % (W + 340)) - 180;
+  drawFlatCloud(c, c1, H * 0.17, 190, isLight ? 'rgba(255,255,255,0.86)' : 'rgba(226,232,240,0.22)');
+  drawFlatCloud(c, c2, H * 0.28, 150, isLight ? 'rgba(255,255,255,0.72)' : 'rgba(226,232,240,0.16)');
+
+  // Deep-to-near layered sea gradient
+  const seaGrad = c.createLinearGradient(0, horizonY, 0, H);
+  if (isLight) {
+    seaGrad.addColorStop(0, '#60A5FA');
+    seaGrad.addColorStop(0.45, '#3B82F6');
+    seaGrad.addColorStop(1, '#1D4ED8');
+  } else {
+    seaGrad.addColorStop(0, '#1E4E79');
+    seaGrad.addColorStop(0.5, '#133758');
+    seaGrad.addColorStop(1, '#0A2036');
+  }
+  c.fillStyle = seaGrad;
+  c.fillRect(0, horizonY, W, H - horizonY);
+
+  // Subtle vertical horizon sun shimmer bars
+  c.fillStyle = 'rgba(255, 251, 235, 0.28)';
+  for (let i = 0; i < 5; i++) {
+    const wy = horizonY + 18 + i * 24;
+    const wWidth = 96 - i * 11 + Math.sin(localTime * 2 + i) * 14;
+    drawRoundedRectPath(c, sunX - wWidth / 2, wy, wWidth, 5, 3);
+    c.fill();
+  }
+
+  // Calm layered sinusoidal wave bands with gentle bobbing motion
+  const bands = [
+    { frac: 0.08, amp: 8, speed: 0.9, freq: 0.012, col: isLight ? 'rgba(255,255,255,0.16)' : 'rgba(147,197,253,0.14)' },
+    { frac: 0.24, amp: 12, speed: 1.25, freq: 0.01, col: isLight ? 'rgba(191,219,254,0.22)' : 'rgba(56,189,248,0.16)' },
+    { frac: 0.44, amp: 14, speed: 1.05, freq: 0.008, col: isLight ? 'rgba(255,255,255,0.14)' : 'rgba(186,230,253,0.12)' },
+  ];
+  bands.forEach((b, idx) => {
+    const baseY = horizonY + (H - horizonY) * b.frac;
+    c.beginPath();
+    c.moveTo(0, baseY);
+    for (let x = 0; x <= W; x += 28) {
+      const y = baseY + Math.sin(x * b.freq + localTime * b.speed + idx * 1.7) * b.amp;
+      c.lineTo(x, y);
+    }
+    c.strokeStyle = b.col;
+    c.lineWidth = 4;
+    c.lineCap = 'round';
+    c.stroke();
+  });
+
+  // Calm horizon line
+  c.strokeStyle = isLight ? 'rgba(30, 58, 138, 0.28)' : 'rgba(191, 219, 254, 0.28)';
+  c.lineWidth = 2.5;
+  c.beginPath();
+  c.moveTo(0, horizonY);
+  c.lineTo(W, horizonY);
+  c.stroke();
+}
+
+function renderNightSkyBackground(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  localTime: number,
+): void {
+  const skyGrad = c.createLinearGradient(0, 0, 0, H);
+  skyGrad.addColorStop(0, '#0F172A');
+  skyGrad.addColorStop(0.62, '#1E293B');
+  skyGrad.addColorStop(1, '#111827');
+  c.fillStyle = skyGrad;
+  c.fillRect(0, 0, W, H);
+
+  // Subtle deterministic twinkling stars
+  for (let i = 0; i < 42; i++) {
+    const sx = ((i * 197 + 41) % 997) / 997 * W;
+    const sy = ((i * 313 + 73) % 613) / 613 * (H * 0.64);
+    const r = i % 5 === 0 ? 2.6 : 1.7;
+    const twinkle = 0.28 + 0.52 * (0.5 + 0.5 * Math.sin(localTime * (1.2 + (i % 4) * 0.35) + i));
+    c.fillStyle = `rgba(248, 250, 252, ${twinkle.toFixed(3)})`;
+    c.beginPath();
+    c.arc(sx, sy, r, 0, Math.PI * 2);
+    c.fill();
+  }
+
+  // Crescent moon with soft ambient halo
+  const mx = W * 0.78;
+  const my = H * 0.2;
+  const glow = c.createRadialGradient(mx, my, 18, mx, my, 170);
+  glow.addColorStop(0, 'rgba(254, 249, 195, 0.26)');
+  glow.addColorStop(1, 'rgba(254, 249, 195, 0)');
+  c.fillStyle = glow;
+  c.fillRect(mx - 180, my - 180, 360, 360);
+
+  c.fillStyle = '#FEF3C7';
+  c.beginPath();
+  c.arc(mx, my, 46, 0, Math.PI * 2);
+  c.fill();
+  c.fillStyle = '#142038';
+  c.beginPath();
+  c.arc(mx + 16, my - 10, 42, 0, Math.PI * 2);
+  c.fill();
+
+  // Soft muted night horizon strip
+  const horizonY = H * 0.72;
+  c.fillStyle = '#1E293B';
+  c.beginPath();
+  c.moveTo(0, horizonY);
+  c.quadraticCurveTo(W * 0.3, horizonY - H * 0.03, W * 0.62, horizonY - H * 0.008);
+  c.quadraticCurveTo(W * 0.85, horizonY - H * 0.035, W, horizonY);
+  c.lineTo(W, H);
+  c.lineTo(0, H);
+  c.closePath();
+  c.fill();
+
+  c.fillStyle = '#0F172A';
+  c.fillRect(0, horizonY + 14, W, H - horizonY);
+  c.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+  c.lineWidth = 2;
+  c.beginPath();
+  c.moveTo(0, horizonY + 14);
+  c.lineTo(W, horizonY + 14);
+  c.stroke();
+}
+
+function renderSpaceOrbitBackground(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  localTime: number,
+): void {
+  const grad = c.createRadialGradient(W * 0.5, H * 0.45, 40, W * 0.5, H * 0.45, Math.max(W, H) * 0.82);
+  grad.addColorStop(0, '#1B2541');
+  grad.addColorStop(0.55, '#0F172A');
+  grad.addColorStop(1, '#050814');
+  c.fillStyle = grad;
+  c.fillRect(0, 0, W, H);
+
+  // Twinkling cosmic starfield
+  for (let i = 0; i < 64; i++) {
+    const sx = ((i * 229 + 37) % 991) / 991 * W;
+    const sy = ((i * 389 + 53) % 997) / 997 * H;
+    const r = i % 7 === 0 ? 2.5 : i % 3 === 0 ? 1.8 : 1.2;
+    const twinkle = 0.22 + 0.58 * (0.5 + 0.5 * Math.sin(localTime * (0.9 + (i % 5) * 0.3) + i * 1.3));
+    c.fillStyle = i % 9 === 0 ? `rgba(186, 230, 253, ${twinkle.toFixed(3)})` : `rgba(248, 250, 252, ${twinkle.toFixed(3)})`;
+    c.beginPath();
+    c.arc(sx, sy, r, 0, Math.PI * 2);
+    c.fill();
+  }
+
+  // Faint elliptical orbital rings
+  const cx = W * 0.5;
+  const cy = H * 0.48;
+  const baseR = Math.min(W, H) * 0.3;
+  c.save();
+  c.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+  c.lineWidth = 2;
+  c.setLineDash([10, 12]);
+  c.lineDashOffset = -localTime * 14;
+  [1.0, 1.38, 1.78].forEach((mult, idx) => {
+    c.beginPath();
+    c.ellipse(cx, cy, baseR * mult, baseR * mult * 0.48, -0.18 + idx * 0.08, 0, Math.PI * 2);
+    c.stroke();
+  });
+  c.setLineDash([]);
+  c.restore();
+
+  // Subtle curved distant planet horizon at bottom
+  const planetR = Math.max(W, H) * 0.95;
+  const planetCy = H + planetR * 0.86;
+  const pGlow = c.createRadialGradient(W * 0.5, H * 0.9, 60, W * 0.5, H * 0.9, Math.max(W, H) * 0.55);
+  pGlow.addColorStop(0, 'rgba(56, 189, 248, 0.2)');
+  pGlow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+  c.fillStyle = pGlow;
+  c.fillRect(0, 0, W, H);
+
+  c.fillStyle = '#1E3A5F';
+  c.strokeStyle = 'rgba(125, 211, 252, 0.38)';
+  c.lineWidth = 3;
+  c.beginPath();
+  c.arc(W * 0.5, planetCy, planetR, Math.PI * 1.1, Math.PI * 1.9);
+  c.fill();
+  c.stroke();
+}
+
+function renderCitySkylineBackground(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  localTime: number,
+  isLight: boolean,
+): void {
+  const roadTop = H * 0.69;
+  const skyGrad = c.createLinearGradient(0, 0, 0, roadTop);
+  if (isLight) {
+    skyGrad.addColorStop(0, '#E0F2FE');
+    skyGrad.addColorStop(1, '#F8FAFC');
+  } else {
+    skyGrad.addColorStop(0, '#1E293B');
+    skyGrad.addColorStop(1, '#334155');
+  }
+  c.fillStyle = skyGrad;
+  c.fillRect(0, 0, W, H);
+
+  const cloudX = ((localTime * 8 + W * 0.15) % (W + 320)) - 170;
+  drawFlatCloud(c, cloudX, H * 0.18, 175, isLight ? 'rgba(255,255,255,0.86)' : 'rgba(203,213,225,0.18)');
+
+  // Muted far skyline silhouettes (no heavy strokes for depth calm)
+  const farBuildings = [
+    [0.0, 0.11, 0.2], [0.1, 0.09, 0.29], [0.18, 0.12, 0.17], [0.29, 0.1, 0.32],
+    [0.38, 0.11, 0.22], [0.48, 0.13, 0.27], [0.6, 0.1, 0.35], [0.69, 0.12, 0.2],
+    [0.8, 0.11, 0.28], [0.9, 0.11, 0.19],
+  ];
+  farBuildings.forEach(([fx, fw, fh]) => {
+    const bx = fx * W;
+    const bw = fw * W + 2;
+    const bh = fh * H;
+    c.fillStyle = isLight ? '#CBD5E1' : '#1F2937';
+    c.fillRect(bx, roadTop - bh, bw, bh);
+  });
+
+  // Closer calm flat-outlined city blocks with subtle windows
+  const nearBuildings = [
+    [0.04, 0.12, 0.14], [0.2, 0.11, 0.22], [0.36, 0.1, 0.16],
+    [0.54, 0.12, 0.2], [0.71, 0.11, 0.15], [0.85, 0.11, 0.19],
+  ];
+  nearBuildings.forEach(([nx, nw, nh], idx) => {
+    const bx = nx * W;
+    const bw = nw * W;
+    const bh = nh * H;
+    c.fillStyle = isLight ? '#E2E8F0' : '#2D3748';
+    c.strokeStyle = isLight ? '#64748B' : 'rgba(148, 163, 184, 0.35)';
+    c.lineWidth = 2.5;
+    c.fillRect(bx, roadTop - bh, bw, bh);
+    c.strokeRect(bx, roadTop - bh, bw, bh);
+
+    // Subtle soft window grid
+    const cols = 3;
+    const rows = Math.max(2, Math.floor(bh / 48));
+    c.fillStyle = isLight ? 'rgba(255,255,255,0.68)' : 'rgba(253, 224, 71, 0.26)';
+    for (let r = 0; r < rows; r++) {
+      for (let col = 0; col < cols; col++) {
+        if ((r + col + idx) % 4 === 0) continue;
+        const wx = bx + 12 + col * ((bw - 24) / cols);
+        const wy = roadTop - bh + 16 + r * 36;
+        if (wy + 16 < roadTop - 8) {
+          c.fillRect(wx, wy, Math.max(8, (bw - 44) / cols), 14);
+        }
+      }
+    }
+  });
+
+  // Sidewalk & calm asphalt road strip
+  c.fillStyle = isLight ? '#CBD5E1' : '#334155';
+  c.fillRect(0, roadTop, W, 16);
+  c.fillStyle = isLight ? '#475569' : '#111827';
+  c.fillRect(0, roadTop + 16, W, H - roadTop - 16);
+
+  c.strokeStyle = isLight ? 'rgba(248, 250, 252, 0.65)' : 'rgba(245, 166, 35, 0.55)';
+  c.lineWidth = 4;
+  c.setLineDash([28, 24]);
+  c.beginPath();
+  c.moveTo(0, roadTop + 56);
+  c.lineTo(W, roadTop + 56);
+  c.stroke();
+  c.setLineDash([]);
+}
+
+function renderInteriorRoomBackground(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  isLight: boolean,
+): void {
+  const floorY = H * 0.7;
+
+  // Calm painted wall
+  c.fillStyle = isLight ? '#F5F3EE' : '#1E2430';
+  c.fillRect(0, 0, W, floorY);
+
+  // Subtle vertical wainscoting panel lines
+  c.strokeStyle = isLight ? 'rgba(148, 163, 184, 0.22)' : 'rgba(148, 163, 184, 0.08)';
+  c.lineWidth = 2;
+  for (let x = W * 0.12; x < W; x += W * 0.24) {
+    c.beginPath();
+    c.moveTo(x, 0);
+    c.lineTo(x, floorY - 22);
+    c.stroke();
+  }
+
+  // Framed window with soft diagonal daylight beam
+  const winW = Math.min(W * 0.24, 240);
+  const winH = Math.min(H * 0.22, 260);
+  const winX = W * 0.66;
+  const winY = H * 0.2;
+
+  c.fillStyle = isLight ? '#DBEAFE' : '#253852';
+  c.strokeStyle = isLight ? '#94A3B8' : '#475569';
+  c.lineWidth = 4;
+  drawRoundedRectPath(c, winX, winY, winW, winH, 8);
+  c.fill();
+  c.stroke();
+  c.beginPath();
+  c.moveTo(winX + winW / 2, winY);
+  c.lineTo(winX + winW / 2, winY + winH);
+  c.moveTo(winX, winY + winH / 2);
+  c.lineTo(winX + winW, winY + winH / 2);
+  c.stroke();
+
+  // Soft angled daylight shaft from window
+  c.fillStyle = isLight ? 'rgba(255, 251, 235, 0.35)' : 'rgba(147, 197, 253, 0.07)';
+  c.beginPath();
+  c.moveTo(winX, winY + winH);
+  c.lineTo(winX + winW, winY + winH);
+  c.lineTo(winX + winW - 40, floorY + 80);
+  c.lineTo(winX - 180, floorY + 80);
+  c.closePath();
+  c.fill();
+
+  // Subtle floating wall shelf on left
+  c.fillStyle = isLight ? '#CBD5E1' : '#334155';
+  drawRoundedRectPath(c, W * 0.1, H * 0.34, Math.min(W * 0.22, 220), 10, 4);
+  c.fill();
+
+  // Baseboard molding + clean floor plane
+  c.fillStyle = isLight ? '#E2E8F0' : '#28303E';
+  c.fillRect(0, floorY - 22, W, 22);
+  c.fillStyle = isLight ? '#E7E1D6' : '#141922';
+  c.fillRect(0, floorY, W, H - floorY);
+  c.strokeStyle = isLight ? '#94A3B8' : 'rgba(148, 163, 184, 0.32)';
+  c.lineWidth = 3;
+  c.beginPath();
+  c.moveTo(0, floorY);
+  c.lineTo(W, floorY);
+  c.stroke();
+}
+
+function drawCoverImage(
+  c: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  W: number,
+  H: number,
+): void {
+  const iw = img.naturalWidth || W;
+  const ih = img.naturalHeight || H;
+  const scale = Math.max(W / iw, H / ih);
+  const dw = iw * scale;
+  const dh = ih * scale;
+  const dx = (W - dw) / 2;
+  const dy = (H - dh) / 2;
+  c.drawImage(img, dx, dy, dw, dh);
+}
+
 function renderSceneBackground(
   c: CanvasRenderingContext2D,
   W: number,
@@ -1299,19 +1773,46 @@ function renderSceneBackground(
   theme: ResolvedBackgroundTheme,
   localTime: number,
   isDiagramStyle = false,
+  customBgEntry?: SvgCacheEntry,
 ): void {
   c.save();
   c.clearRect(0, 0, W, H);
+
+  if (customBgEntry && customBgEntry.loaded) {
+    c.fillStyle = isDiagramStyle ? '#FFFFFF' : style.palette.background;
+    c.fillRect(0, 0, W, H);
+    drawCoverImage(c, customBgEntry.img, W, H);
+    c.restore();
+    return;
+  }
 
   if (isDiagramStyle) {
     switch (theme) {
       case 'mountain_sky':
         renderDiagramMountainSky(c, W, H, localTime);
         break;
-      case 'tunnel_rock':
-        renderDiagramTunnelCutaway(c, W, H);
+      case 'daylight_outdoor':
+        renderDaylightOutdoorBackground(c, W, H, localTime, true);
         break;
-      case 'surveying_grid':
+      case 'ocean_horizon':
+        renderOceanHorizonBackground(c, W, H, localTime, true);
+        break;
+      case 'night_sky':
+        renderNightSkyBackground(c, W, H, localTime);
+        break;
+      case 'space_orbit':
+        renderSpaceOrbitBackground(c, W, H, localTime);
+        break;
+      case 'city_skyline':
+        renderCitySkylineBackground(c, W, H, localTime, true);
+        break;
+      case 'interior_room':
+        renderInteriorRoomBackground(c, W, H, true);
+        break;
+      case 'tunnel_rock':
+        renderDiagramTunnelCutaway(c, W, H, localTime);
+        break;
+      case 'graph_paper':
         renderDiagramSurveyingGrid(c, W, H);
         break;
       case 'comparison_backdrop':
@@ -1333,10 +1834,28 @@ function renderSceneBackground(
     case 'mountain_sky':
       renderMountainSkyBackground(c, W, H, style, localTime);
       break;
+    case 'daylight_outdoor':
+      renderDaylightOutdoorBackground(c, W, H, localTime, false);
+      break;
+    case 'ocean_horizon':
+      renderOceanHorizonBackground(c, W, H, localTime, false);
+      break;
+    case 'night_sky':
+      renderNightSkyBackground(c, W, H, localTime);
+      break;
+    case 'space_orbit':
+      renderSpaceOrbitBackground(c, W, H, localTime);
+      break;
+    case 'city_skyline':
+      renderCitySkylineBackground(c, W, H, localTime, false);
+      break;
+    case 'interior_room':
+      renderInteriorRoomBackground(c, W, H, false);
+      break;
     case 'tunnel_rock':
       renderTunnelRockBackground(c, W, H, style);
       break;
-    case 'surveying_grid':
+    case 'graph_paper':
       renderSurveyingGridBackground(c, W, H, style);
       break;
     case 'minimal_white':
@@ -1777,13 +2296,27 @@ function renderMetricCounter(
   c.restore();
 }
 
-function isLightBackgroundTheme(theme: ResolvedBackgroundTheme, style: StyleConfig, isDiagramStyle: boolean): boolean {
+function isLightBackgroundTheme(
+  theme: ResolvedBackgroundTheme,
+  style: StyleConfig,
+  isDiagramStyle: boolean,
+): boolean {
   if (theme === 'minimal_white') return true;
+  if (theme === 'tunnel_rock' || theme === 'night_sky' || theme === 'space_orbit') return false;
   if (isDiagramStyle) {
-    return theme !== 'tunnel_rock';
+    return true;
   }
   const bg = String(style.palette.background || '').toLowerCase();
   return bg === '#ffffff' || bg === '#fefefc' || bg === '#f8fafc';
+}
+
+function isLightCaptionBottom(
+  theme: ResolvedBackgroundTheme,
+  style: StyleConfig,
+  isDiagramStyle: boolean,
+): boolean {
+  if (theme === 'ocean_horizon' || theme === 'city_skyline') return false;
+  return isLightBackgroundTheme(theme, style, isDiagramStyle);
 }
 
 function renderKineticMinimalCaptions(
@@ -2417,13 +2950,22 @@ function renderSingleSceneVisual(
   duration: number,
   isDiagramStyle = false,
 ): void {
-  const bgTheme = resolveBackgroundTheme(scene);
+  const bgTheme = resolveBackgroundTheme(scene, isDiagramStyle ? 'diagram_explainer' : 'clean_vector');
   const isLightBg = isLightBackgroundTheme(bgTheme, style, isDiagramStyle);
   const cam = computeKeyframedCameraTransform(scene, localTime, duration, W, H);
+  const customBgEntry = scene.custom_background_svg
+    ? svgCache.get(getCustomBackgroundCacheKey(scene.id))
+    : undefined;
 
   ctx.save();
   ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = isLightBg ? '#FFFFFF' : isDiagramStyle ? '#26221E' : style.palette.background;
+  ctx.fillStyle = isLightBg
+    ? '#FFFFFF'
+    : bgTheme === 'night_sky' || bgTheme === 'space_orbit'
+      ? '#0F172A'
+      : isDiagramStyle
+        ? '#26221E'
+        : style.palette.background;
   ctx.fillRect(0, 0, W, H);
 
   // Unified un-damped world camera transform for keyframed moves (or full-frame legacy camera)
@@ -2431,7 +2973,7 @@ function renderSingleSceneVisual(
   ctx.scale(cam.scale, cam.scale);
   ctx.translate(-W / 2, -H / 2);
 
-  renderSceneBackground(ctx, W, H, style, bgTheme, localTime, isDiagramStyle);
+  renderSceneBackground(ctx, W, H, style, bgTheme, localTime, isDiagramStyle, customBgEntry);
 
   switch (scene.template) {
     case 'story_beat':
@@ -2902,7 +3444,7 @@ const cleanVectorPlugin: RenderStylePlugin = {
   },
   renderCaptions: (rc) => {
     const mode = rc.scene.caption_style === 'kinetic_minimal' ? 'kinetic_minimal' : 'boxed';
-    const isLightBg = isLightBackgroundTheme(rc.bgTheme, rc.style, false);
+    const isLightBg = isLightCaptionBottom(rc.bgTheme, rc.style, false);
     if (mode === 'boxed' && rc.scene.template === 'story_beat' && rc.scene.narration && rc.scene.narration.trim()) {
       const botScrim = rc.ctx.createLinearGradient(0, rc.H * 0.72, 0, rc.H);
       botScrim.addColorStop(0, 'transparent');
@@ -2956,7 +3498,7 @@ const diagramExplainerPlugin: RenderStylePlugin = {
   },
   renderCaptions: (rc) => {
     const mode = rc.scene.caption_style ?? 'kinetic_minimal';
-    const isLightBg = isLightBackgroundTheme(rc.bgTheme, DIAGRAM_EXPLAINER_STYLE, true);
+    const isLightBg = isLightCaptionBottom(rc.bgTheme, DIAGRAM_EXPLAINER_STYLE, true);
     renderCaptions(
       rc.ctx,
       rc.W,
@@ -3012,7 +3554,7 @@ export function renderFrameAtTime(
   const info = getSceneAtTime(project.scenes, t);
   if (!info) return;
   const { scene, index, localTime, duration } = info;
-  const bgTheme = resolveBackgroundTheme(scene);
+  const bgTheme = resolveBackgroundTheme(scene, styleId);
   const progress = clamp(localTime / Math.max(0.5, duration), 0, 1);
 
   const buildSceneRc = (
@@ -3031,7 +3573,7 @@ export function renderFrameAtTime(
     project,
     scene: sc,
     sceneIndex: scIdx,
-    bgTheme: resolveBackgroundTheme(sc),
+    bgTheme: resolveBackgroundTheme(sc, styleId),
     localTime: lt,
     globalTime: t,
     duration: dur,

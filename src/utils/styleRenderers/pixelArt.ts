@@ -107,13 +107,44 @@ function drawPixelSceneBackground(
     return;
   }
 
-  // Pixel stepped mountains
+  if (bgTheme === 'night_sky' || bgTheme === 'space_orbit') {
+    pxRect(pc, 0, 0, pW, pH, RETRO_PALETTE[0]);
+    for (let i = 0; i < 24; i++) {
+      const sx = (i * 47 + 13) % pW;
+      const sy = (i * 29 + 7) % Math.max(10, Math.round(pH * 0.62));
+      pxRect(pc, sx, sy, 1, 1, i % 3 === 0 ? RETRO_PALETTE[15] : RETRO_PALETTE[14]);
+    }
+    if (bgTheme === 'night_sky') {
+      pxRect(pc, pW * 0.78, pH * 0.16, 8, 8, RETRO_PALETTE[11]);
+      pxRect(pc, pW * 0.8, pH * 0.15, 7, 7, RETRO_PALETTE[0]);
+    }
+    pxRect(pc, 0, Math.round(pH * 0.68), pW, Math.round(pH * 0.32), RETRO_PALETTE[1]);
+    return;
+  }
+
   const horizonY = Math.round(pH * 0.66);
-  for (let x = 0; x < pW; x += 2) {
-    const h1 = Math.round(Math.abs(Math.sin(x * 0.025)) * (pH * 0.16) + 12);
-    pxRect(pc, x, horizonY - h1, 2, h1 + 8, RETRO_PALETTE[1]);
-    const h2 = Math.round(Math.abs(Math.cos(x * 0.035 + 1.1)) * (pH * 0.1) + 6);
-    pxRect(pc, x, horizonY - h2 + 4, 2, h2 + 4, RETRO_PALETTE[6]);
+  if (bgTheme === 'mountain_sky') {
+    // Pixel stepped mountains (strictly for mountain_sky)
+    for (let x = 0; x < pW; x += 2) {
+      const h1 = Math.round(Math.abs(Math.sin(x * 0.025)) * (pH * 0.16) + 12);
+      pxRect(pc, x, horizonY - h1, 2, h1 + 8, RETRO_PALETTE[1]);
+      const h2 = Math.round(Math.abs(Math.cos(x * 0.035 + 1.1)) * (pH * 0.1) + 6);
+      pxRect(pc, x, horizonY - h2 + 4, 2, h2 + 4, RETRO_PALETTE[6]);
+    }
+  } else if (bgTheme === 'ocean_horizon') {
+    pxRect(pc, 0, horizonY - 4, pW, pH - horizonY + 4, RETRO_PALETTE[3]);
+    for (let x = 0; x < pW; x += 8) {
+      const wy = horizonY + 4 + Math.round(Math.sin(x * 0.12 + localTime * 2) * 2);
+      pxRect(pc, x, wy, 5, 1, RETRO_PALETTE[15]);
+    }
+    return;
+  } else if (bgTheme === 'city_skyline') {
+    for (let x = 4; x < pW; x += 18) {
+      const bh = 14 + ((x * 7) % 24);
+      pxRect(pc, x, horizonY - bh, 13, bh, RETRO_PALETTE[1]);
+      pxRect(pc, x + 2, horizonY - bh + 4, 2, 2, RETRO_PALETTE[11]);
+      pxRect(pc, x + 8, horizonY - bh + 10, 2, 2, RETRO_PALETTE[11]);
+    }
   }
 
   // Ground strip & grass pixels
@@ -121,7 +152,7 @@ function drawPixelSceneBackground(
   pxRect(pc, 0, horizonY, pW, 4, RETRO_PALETTE[7]);
   pxRect(pc, 0, horizonY + 4, pW, 2, RETRO_PALETTE[6]);
 
-  if (bgTheme === 'surveying_grid') {
+  if (bgTheme === 'graph_paper') {
     pc.fillStyle = RETRO_PALETTE[4];
     for (let x = 0; x < pW; x += 24) {
       for (let y = 0; y < horizonY; y += 24) {

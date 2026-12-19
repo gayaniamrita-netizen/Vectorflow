@@ -40,10 +40,16 @@ export interface CameraKeyframe {
 export type BackgroundTheme =
   | 'auto'
   | 'clean_studio'
-  | 'mountain_sky'
-  | 'tunnel_rock'
-  | 'surveying_grid'
+  | 'graph_paper'
   | 'minimal_white'
+  | 'daylight_outdoor'
+  | 'mountain_sky'
+  | 'ocean_horizon'
+  | 'night_sky'
+  | 'space_orbit'
+  | 'city_skyline'
+  | 'interior_room'
+  | 'tunnel_rock'
   | 'comparison_backdrop';
 
 export type ResolvedBackgroundTheme = Exclude<BackgroundTheme, 'auto'>;
@@ -259,6 +265,7 @@ export interface SceneItem {
   camera_keyframes?: CameraKeyframe[];
   show_heading_overlay?: boolean;
   background_theme?: BackgroundTheme;
+  custom_background_svg?: string;
   palette_mood?: PaletteMood;
   weather?: WeatherType;
   hud_card?: HudCard;

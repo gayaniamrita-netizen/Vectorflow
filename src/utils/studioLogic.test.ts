@@ -26,6 +26,7 @@ import {
   getTotalDuration,
   interpolateCameraKeyframes,
   matchScenesToAudioDuration,
+  normalizeBackdropSvgMarkup,
   normalizeProject,
   normalizeSvgMarkup,
   parseGeminiModelsList,
@@ -64,7 +65,7 @@ test('splitCaptionWords preserves full Sinhala words with combining marks', () =
   assert.deepEqual(words, ['ශ්‍රී', 'ලංකාවේ', 'උමං', 'මාර්ග', 'මිනුම්කරණය']);
 });
 
-test('resolveBackgroundTheme honors explicit override and infers themes in EN & SI', () => {
+test('resolveBackgroundTheme honors explicit override, migrates surveying_grid, and matches EN & SI topics without defaulting to mountains', () => {
   assert.equal(
     resolveBackgroundTheme({
       background_theme: 'mountain_sky',
@@ -103,7 +104,7 @@ test('resolveBackgroundTheme honors explicit override and infers themes in EN & 
       subtext: '',
       narration: 'Laser alignment coordinate survey',
     }),
-    'surveying_grid',
+    'graph_paper',
   );
   assert.equal(
     resolveBackgroundTheme({
@@ -114,6 +115,124 @@ test('resolveBackgroundTheme honors explicit override and infers themes in EN & 
       narration: 'Outdoor terrain',
     }),
     'mountain_sky',
+  );
+  // Generic outdoor / sky / cloud / horizon words MUST NOT pick mountain_sky
+  assert.equal(
+    resolveBackgroundTheme({
+      background_theme: 'auto',
+      template: 'story_beat',
+      heading: 'Sunny Horizon',
+      subtext: '',
+      narration: 'Clear sky, soft clouds, and an outdoor landscape path',
+    }),
+    'daylight_outdoor',
+  );
+  // Non-mountain topics map to their real environments
+  assert.equal(
+    resolveBackgroundTheme({
+      background_theme: 'auto',
+      template: 'story_beat',
+      heading: '1492 Voyage',
+      subtext: '',
+      narration: 'Columbus sailed ships across the wide ocean',
+    }),
+    'ocean_horizon',
+  );
+  assert.equal(
+    resolveBackgroundTheme({
+      background_theme: 'auto',
+      template: 'story_beat',
+      heading: 'GPS Constellation',
+      subtext: '',
+      narration: 'Satellites orbit Earth in space',
+    }),
+    'space_orbit',
+  );
+  assert.equal(
+    resolveBackgroundTheme({
+      background_theme: 'auto',
+      template: 'story_beat',
+      heading: 'Midnight Watch',
+      subtext: '',
+      narration: 'Under a crescent moon and bright stars',
+    }),
+    'night_sky',
+  );
+  assert.equal(
+    resolveBackgroundTheme({
+      background_theme: 'auto',
+      template: 'story_beat',
+      heading: 'Rush Hour',
+      subtext: '',
+      narration: 'City traffic slows the urban economy',
+    }),
+    'city_skyline',
+  );
+  assert.equal(
+    resolveBackgroundTheme({
+      background_theme: 'auto',
+      template: 'story_beat',
+      heading: 'First Experiment',
+      subtext: '',
+      narration: 'Inside a quiet laboratory room',
+    }),
+    'interior_room',
+  );
+  // Sinhala keywords for ocean, space, city, night, mountain
+  assert.equal(
+    resolveBackgroundTheme({
+      background_theme: 'auto',
+      template: 'story_beat',
+      heading: 'සාගර යාත්‍රාව',
+      subtext: '',
+      narration: 'මුහුද හරහා නැවක් ගමන් කරයි',
+    }),
+    'ocean_horizon',
+  );
+  assert.equal(
+    resolveBackgroundTheme({
+      background_theme: 'auto',
+      template: 'story_beat',
+      heading: 'නගරයේ ප්‍රවාහනය',
+      subtext: '',
+      narration: 'වීදි සහ ගොඩනැගිලි',
+    }),
+    'city_skyline',
+  );
+  // Safe non-mountain fallback defaults
+  assert.equal(
+    resolveBackgroundTheme({
+      background_theme: 'auto',
+      template: 'story_beat',
+      heading: 'Abstract Idea',
+      subtext: '',
+      narration: 'Here is how the process works',
+    }),
+    'clean_studio',
+  );
+  assert.equal(
+    resolveBackgroundTheme(
+      {
+        background_theme: 'auto',
+        template: 'story_beat',
+        heading: 'Abstract Idea',
+        subtext: '',
+        narration: 'Here is how the process works',
+      },
+      'diagram_explainer',
+    ),
+    'graph_paper',
+  );
+  // Legacy saved surveying_grid string migrates cleanly to graph_paper
+  assert.equal(
+    resolveBackgroundTheme({
+      background_theme: 'surveying_grid' as import('../types/studio').BackgroundTheme,
+      template: 'story_beat',
+      heading: 'Legacy',
+      subtext: '',
+      narration: '',
+    }),
+    'graph_paper',
   );
   assert.equal(
     resolveBackgroundTheme({
@@ -582,4 +701,43 @@ test('resolveBackgroundTheme supports explicit minimal_white override', () => {
     }),
     'minimal_white',
   );
+});
+
+test('normalizeProject migrates legacy surveying_grid and sanitizes custom_background_svg', () => {
+  const proj = normalizeProject({
+    title: 'Backward Compat',
+    assets: {},
+    scenes: [
+      {
+        id: 'legacy_bg',
+        template: 'story_beat',
+        background_theme: 'surveying_grid',
+        custom_background_svg:
+          '<svg viewBox="0 0 1600 900"><rect width="1600" height="900" fill="#fef3c7" onclick="evil()"/><script>alert(1)</script></svg>',
+        heading: '',
+        narration: 'Desert caravan.',
+        duration_sec: 5,
+      },
+    ],
+  });
+  assert.equal(proj.scenes[0].background_theme, 'graph_paper');
+  assert.ok(proj.scenes[0].custom_background_svg);
+  assert.ok(!proj.scenes[0].custom_background_svg!.includes('<script'));
+  assert.ok(!proj.scenes[0].custom_background_svg!.includes('onclick'));
+
+  const wrapped = normalizeBackdropSvgMarkup(proj.scenes[0].custom_background_svg!);
+  assert.ok(wrapped.includes('viewBox="0 0 1600 900"'));
+  assert.ok(wrapped.includes('preserveAspectRatio="xMidYMid slice"'));
+});
+
+test('buildStrictAIPrompt enforces explicit topic-matched backgrounds and custom_background_svg', () => {
+  const { systemPrompt } = buildStrictAIPrompt(DEFAULT_STYLE, 'Columbus Ocean Voyage', 60, 'en');
+  assert.ok(systemPrompt.includes('ocean_horizon'));
+  assert.ok(systemPrompt.includes('space_orbit'));
+  assert.ok(systemPrompt.includes('city_skyline'));
+  assert.ok(systemPrompt.includes('interior_room'));
+  assert.ok(systemPrompt.includes('night_sky'));
+  assert.ok(systemPrompt.includes('graph_paper'));
+  assert.ok(systemPrompt.includes('custom_background_svg'));
+  assert.ok(systemPrompt.includes('Do NOT use "mountain_sky"'));
 });

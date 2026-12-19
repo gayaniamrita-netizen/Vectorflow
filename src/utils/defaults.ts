@@ -227,7 +227,7 @@ export const DEFAULT_PROJECT: ProjectData = {
         { t: 4.5, x: 0.58, y: 0.52, zoom: 1.22, ease: 'inOutCubic', sfx: 'whoosh' },
         { t: 6.2, x: 0.5, y: 0.5, zoom: 1.0, ease: 'inOutCubic' },
       ],
-      background_theme: 'surveying_grid',
+      background_theme: 'graph_paper',
       heading: 'Locking the True Line',
       subtext: '',
       narration: 'Outside the portal, satellites lock a control baseline that transfers exact coordinates indoors.',
@@ -542,10 +542,16 @@ export const TARGET_LANGUAGES: ReadonlyArray<{ value: TargetLanguage; label: str
 export const BACKGROUND_THEMES: ReadonlyArray<{ value: BackgroundTheme; label: string }> = [
   { value: 'auto', label: 'Auto (Match Scene)' },
   { value: 'clean_studio', label: 'Clean Studio' },
-  { value: 'mountain_sky', label: 'Mountain & Sky' },
-  { value: 'tunnel_rock', label: 'Tunnel Rock Cross-Section' },
-  { value: 'surveying_grid', label: 'Surveying Grid' },
+  { value: 'graph_paper', label: 'Graph Paper Grid' },
   { value: 'minimal_white', label: 'Minimal White Canvas' },
+  { value: 'daylight_outdoor', label: 'Daylight Outdoor' },
+  { value: 'mountain_sky', label: 'Mountain & Sky' },
+  { value: 'ocean_horizon', label: 'Ocean Horizon' },
+  { value: 'night_sky', label: 'Night Sky' },
+  { value: 'space_orbit', label: 'Space & Orbit' },
+  { value: 'city_skyline', label: 'City Skyline' },
+  { value: 'interior_room', label: 'Interior Room / Lab' },
+  { value: 'tunnel_rock', label: 'Tunnel Rock Cross-Section' },
   { value: 'comparison_backdrop', label: 'Comparison Backdrop' },
 ];
 
