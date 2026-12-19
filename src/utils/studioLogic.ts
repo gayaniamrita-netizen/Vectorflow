@@ -295,6 +295,16 @@ export function normalizeProject(raw: unknown): ProjectData {
   const proj: ProjectData = {
     title:
       typeof input.title === 'string' && input.title.trim() ? input.title : 'Untitled Story',
+    skill_id:
+      typeof input.skill_id === 'string' && input.skill_id.trim()
+        ? input.skill_id.trim()
+        : undefined,
+    format: input.format === 'long' ? 'long' : input.format === 'short' ? 'short' : undefined,
+    paper_grain: typeof input.paper_grain === 'boolean' ? input.paper_grain : undefined,
+    wpm:
+      Number.isFinite(Number(input.wpm)) && Number(input.wpm) >= 80 && Number(input.wpm) <= 240
+        ? Math.round(Number(input.wpm))
+        : undefined,
     assets: {},
     scenes: [],
   };
@@ -392,6 +402,37 @@ export function normalizeProject(raw: unknown): ProjectData {
     const rawTransition = s.transition;
     const rawCamera = s.camera ?? s.camera_framing ?? s.framing;
 
+    const validMoods = ['auto', 'morning', 'noon', 'peach', 'gold', 'violet_storm', 'rose_dawn', 'night'];
+    const rawMood = typeof s.palette_mood === 'string' ? s.palette_mood : undefined;
+    const validWeather = ['none', 'rain', 'wind', 'storm'];
+    const rawWeather = typeof s.weather === 'string' ? s.weather : undefined;
+    const validBeds = ['none', 'rain', 'wind', 'sea', 'surf', 'water', 'room'];
+    const rawBed = typeof s.sfx_bed === 'string' ? s.sfx_bed : undefined;
+    const validShots = [
+      'none', 'whoosh', 'thunder', 'hit', 'wood', 'creak', 'splash',
+      'stamp', 'pop', 'tick', 'chime', 'bell', 'hammer', 'gull', 'rise',
+    ];
+    const rawShot = typeof s.sfx_hit === 'string' ? s.sfx_hit : undefined;
+    const rawCard =
+      s.hud_card && typeof s.hud_card === 'object' ? (s.hud_card as Record<string, unknown>) : null;
+    const validCardTypes = ['none', 'name_card', 'big_number', 'stamp', 'date_card'];
+    const hud_card =
+      rawCard && typeof rawCard.type === 'string' && validCardTypes.includes(rawCard.type)
+        ? {
+            type: rawCard.type as import('../types/studio').HudCardType,
+            title: String(rawCard.title ?? ''),
+            subtitle: rawCard.subtitle !== undefined ? String(rawCard.subtitle) : undefined,
+            from_value: Number.isFinite(Number(rawCard.from_value))
+              ? Number(rawCard.from_value)
+              : undefined,
+            to_value: Number.isFinite(Number(rawCard.to_value))
+              ? Number(rawCard.to_value)
+              : undefined,
+            suffix: rawCard.suffix !== undefined ? String(rawCard.suffix) : undefined,
+            at_pct: Number.isFinite(Number(rawCard.at_pct)) ? Number(rawCard.at_pct) : undefined,
+          }
+        : undefined;
+
     return {
       id: typeof s.id === 'string' && s.id ? s.id : `sc_${Date.now()}_${idx}`,
       template: isValidTemplate(s.template) ? s.template : 'story_beat',
@@ -400,6 +441,23 @@ export function normalizeProject(raw: unknown): ProjectData {
       transition: isValidTransition(rawTransition) ? rawTransition : 'fade',
       camera: isValidCameraFraming(rawCamera) ? rawCamera : 'wide',
       background_theme: isValidBackgroundTheme(rawBg) ? rawBg : 'auto',
+      palette_mood:
+        rawMood && validMoods.includes(rawMood)
+          ? (rawMood as import('../types/studio').PaletteMood)
+          : undefined,
+      weather:
+        rawWeather && validWeather.includes(rawWeather)
+          ? (rawWeather as import('../types/studio').WeatherType)
+          : undefined,
+      hud_card,
+      sfx_bed:
+        rawBed && validBeds.includes(rawBed)
+          ? (rawBed as import('../types/studio').SfxBedType)
+          : undefined,
+      sfx_hit:
+        rawShot && validShots.includes(rawShot)
+          ? (rawShot as import('../types/studio').SfxOneShotType)
+          : undefined,
       heading: String(s.heading ?? ''),
       subtext: String(s.subtext ?? ''),
       narration,

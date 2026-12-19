@@ -17,6 +17,7 @@ export const STORAGE_KEYS = {
   AI: 'efv_ai_settings_v1',
   GEMINI_MODELS: 'efv_gemini_models_v1',
   VOICEOVER: 'efv_voiceover_settings_v1',
+  SKILLS: 'efv_custom_skills_v1',
 } as const;
 
 export const DURATION_PRESETS: ReadonlyArray<{ seconds: number; label: string }> = [

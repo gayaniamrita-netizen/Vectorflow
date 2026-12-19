@@ -112,6 +112,76 @@ export interface TimelineStep {
   detail: string;
 }
 
+export type PaletteMood =
+  | 'auto'
+  | 'morning'
+  | 'noon'
+  | 'peach'
+  | 'gold'
+  | 'violet_storm'
+  | 'rose_dawn'
+  | 'night';
+
+export type WeatherType = 'none' | 'rain' | 'wind' | 'storm';
+
+export type HudCardType = 'none' | 'name_card' | 'big_number' | 'stamp' | 'date_card';
+
+export interface HudCard {
+  type: HudCardType;
+  title: string;
+  subtitle?: string;
+  from_value?: number;
+  to_value?: number;
+  suffix?: string;
+  at_pct?: number;
+}
+
+export type SfxBedType = 'none' | 'rain' | 'wind' | 'sea' | 'surf' | 'water' | 'room';
+
+export type SfxOneShotType =
+  | 'none'
+  | 'whoosh'
+  | 'thunder'
+  | 'hit'
+  | 'wood'
+  | 'creak'
+  | 'splash'
+  | 'stamp'
+  | 'pop'
+  | 'tick'
+  | 'chime'
+  | 'bell'
+  | 'hammer'
+  | 'gull'
+  | 'rise';
+
+export type VideoFormat = 'short' | 'long';
+
+export interface SkillSegmentSummary {
+  name: string;
+  source: string;
+  summary: string;
+  rules: string[];
+}
+
+export interface SkillDefinition {
+  id: string;
+  name: string;
+  badge: string;
+  description: string;
+  builtIn: boolean;
+  defaultFormat: VideoFormat;
+  defaultDurationSec: number;
+  defaultWpm: number;
+  defaultPaperGrain: boolean;
+  highlightColor: string;
+  segments: SkillSegmentSummary[];
+  systemRules: string[];
+  sfxBeds: string[];
+  sfxShots: string[];
+  sourceFiles: string[];
+}
+
 export interface SceneItem {
   id: string;
   template: TemplateType;
@@ -119,6 +189,11 @@ export interface SceneItem {
   transition?: TransitionType;
   camera?: CameraFraming;
   background_theme?: BackgroundTheme;
+  palette_mood?: PaletteMood;
+  weather?: WeatherType;
+  hud_card?: HudCard;
+  sfx_bed?: SfxBedType;
+  sfx_hit?: SfxOneShotType;
   heading: string;
   subtext: string;
   narration: string;
@@ -138,6 +213,10 @@ export interface SceneItem {
 export interface ProjectData {
   title: string;
   target_duration_sec?: number;
+  skill_id?: string;
+  format?: VideoFormat;
+  paper_grain?: boolean;
+  wpm?: number;
   assets: Record<string, string>;
   scenes: SceneItem[];
 }

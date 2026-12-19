@@ -17,7 +17,9 @@ import type {
   AISettings,
   GeminiModelOption,
   ProjectData,
+  SkillDefinition,
   StyleConfig,
+  VideoFormat,
   VoiceoverProvider,
   VoiceoverSettings,
 } from '../types/studio';
@@ -33,7 +35,6 @@ import {
   TARGET_LANGUAGES,
 } from '../utils/defaults';
 import {
-  buildStrictAIPrompt,
   computeDurationPacing,
   copyTextToClipboard,
   extractJsonFromAIResponse,
@@ -43,6 +44,7 @@ import {
   parseGeminiModelsList,
   saveJsonStorage,
 } from '../utils/studioLogic';
+import { buildSkillAIPrompt } from '../utils/skills';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface StyleModalProps {
@@ -295,6 +297,11 @@ interface AIGeneratorModalProps {
   styleConfig: StyleConfig;
   aiSettings: AISettings;
   voiceoverSettings: VoiceoverSettings;
+  skills: SkillDefinition[];
+  activeSkillId: string;
+  initialTopic?: string;
+  videoFormat: VideoFormat;
+  onSelectSkill: (id: string) => void;
   onUpdateSettings: (patch: Partial<AISettings>) => void;
   onUpdateVoiceoverSettings: (patch: Partial<VoiceoverSettings>) => void;
   onLoadProject: (rawObj: unknown) => void;
@@ -313,13 +320,25 @@ export function AIGeneratorModal({
   styleConfig,
   aiSettings,
   voiceoverSettings,
+  skills,
+  activeSkillId,
+  initialTopic = '',
+  videoFormat,
+  onSelectSkill,
   onUpdateSettings,
   onUpdateVoiceoverSettings,
   onLoadProject,
   onClose,
 }: AIGeneratorModalProps) {
-  const [topic, setTopic] = useState('');
+  const [topic, setTopic] = useState(initialTopic);
   const [manualJson, setManualJson] = useState('');
+  const activeSkill = skills.find((s) => s.id === activeSkillId) || skills[0];
+
+  useEffect(() => {
+    if (open && initialTopic) {
+      setTopic(initialTopic);
+    }
+  }, [open, initialTopic]);
   const duration = Math.max(10, Math.min(600, Math.round(Number(aiSettings.targetDurationSec) || 60)));
   const setDuration = (sec: number) => {
     const clean = Math.max(10, Math.min(600, Math.round(Number(sec) || 60)));
@@ -417,16 +436,18 @@ export function AIGeneratorModal({
   const handleCopyPrompt = async () => {
     const cleanTopic = topic.trim() || 'How Solar Panels Work';
     const dur = Math.max(10, Number(duration) || 45);
-    const { systemPrompt, userPrompt } = buildStrictAIPrompt(
+    const { systemPrompt, userPrompt } = buildSkillAIPrompt(
+      activeSkill,
       styleConfig,
       cleanTopic,
+      videoFormat,
       dur,
       aiSettings.targetLanguage || 'en',
     );
     const copied = await copyTextToClipboard(`${systemPrompt}\n\nUSER REQUEST:\n${userPrompt}`);
     setStatus(
       copied
-        ? { text: 'Prompt copied to clipboard. Paste it into any AI chat, then paste the JSON below.', tone: 'ok' }
+        ? { text: `Prompt copied (${activeSkill.name}). Paste it into any AI chat, then paste the JSON below.`, tone: 'ok' }
         : { text: 'Clipboard blocked. Please copy manually or allow clipboard permissions.', tone: 'err' },
     );
   };
@@ -444,9 +465,11 @@ export function AIGeneratorModal({
       return;
     }
 
-    const { systemPrompt, userPrompt } = buildStrictAIPrompt(
+    const { systemPrompt, userPrompt } = buildSkillAIPrompt(
+      activeSkill,
       styleConfig,
       cleanTopic,
+      videoFormat,
       dur,
       aiSettings.targetLanguage || 'en',
     );
@@ -806,7 +829,26 @@ export function AIGeneratorModal({
           </div>
 
           <div className="space-y-3">
-            <div className="text-xs font-semibold text-slate-300">2. Generate Story From Topic</div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-300">2. Generate Story From Topic</div>
+              <div className="flex items-center gap-1.5">
+                <label htmlFor="aiSkillSelect" className="text-[11px] text-slate-400">
+                  Skill:
+                </label>
+                <select
+                  id="aiSkillSelect"
+                  value={activeSkillId}
+                  onChange={(e) => onSelectSkill(e.target.value)}
+                  className="bg-slate-950 border border-indigo-500/60 rounded-lg px-2 py-1 text-[11px] font-medium text-indigo-200 focus:outline-none focus:border-indigo-400"
+                >
+                  {skills.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
               <div className="sm:col-span-4">
                 <label htmlFor="aiTopicInput" className="block text-[11px] text-slate-400 mb-1">

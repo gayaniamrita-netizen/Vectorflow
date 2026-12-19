@@ -1,12 +1,17 @@
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2, Volume2 } from 'lucide-react';
 import type {
   AnimationType,
   BackgroundTheme,
   CameraFraming,
+  HudCardType,
+  PaletteMood,
   Placement,
   SceneItem,
+  SfxBedType,
+  SfxOneShotType,
   TemplateType,
   TransitionType,
+  WeatherType,
 } from '../types/studio';
 import {
   ANIMATIONS,
@@ -15,6 +20,8 @@ import {
   TEMPLATES,
   TRANSITIONS,
 } from '../utils/defaults';
+import { PUPPETCAST_BEDS, PUPPETCAST_SHOTS } from '../utils/skills';
+import { playSfxOneShot } from '../utils/sfxSynth';
 import { resolveBackgroundTheme } from '../utils/studioLogic';
 
 const ANIMATION_GROUPS = [
@@ -215,6 +222,209 @@ export function SceneInspectorPanel({
             </option>
           ))}
         </select>
+      </div>
+
+      {/* Puppetcast Mood, Weather, HUD Card & Synthesized SFX */}
+      <div className="space-y-2.5 rounded-xl bg-slate-950/60 border border-slate-800/90 p-3">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-300/90">
+          Mood, Weather, Card &amp; SFX
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label htmlFor="inspMood" className="block text-[11px] text-slate-400 mb-1">
+              Palette Mood
+            </label>
+            <select
+              id="inspMood"
+              value={scene.palette_mood || 'auto'}
+              onChange={(e) => onUpdateScene({ palette_mood: e.target.value as PaletteMood })}
+              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+            >
+              <option value="auto">Auto</option>
+              <option value="morning">Morning</option>
+              <option value="noon">Noon</option>
+              <option value="peach">Peach Dusk</option>
+              <option value="gold">Gold Finish</option>
+              <option value="violet_storm">Violet Storm</option>
+              <option value="rose_dawn">Rose Dawn</option>
+              <option value="night">Night</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="inspWeather" className="block text-[11px] text-slate-400 mb-1">
+              Weather
+            </label>
+            <select
+              id="inspWeather"
+              value={scene.weather || 'none'}
+              onChange={(e) => onUpdateScene({ weather: e.target.value as WeatherType })}
+              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+            >
+              <option value="none">Clear</option>
+              <option value="wind">Wind</option>
+              <option value="rain">Rain</option>
+              <option value="storm">Storm</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="space-y-2 pt-1 border-t border-slate-800/70">
+          <label htmlFor="inspHudType" className="block text-[11px] text-slate-400">
+            HUD Story Card
+          </label>
+          <select
+            id="inspHudType"
+            value={scene.hud_card?.type || 'none'}
+            onChange={(e) => {
+              const type = e.target.value as HudCardType;
+              onUpdateScene({
+                hud_card:
+                  type === 'none'
+                    ? undefined
+                    : {
+                        type,
+                        title:
+                          scene.hud_card?.title ||
+                          (type === 'date_card'
+                            ? 'SEPT 1900'
+                            : type === 'name_card'
+                              ? 'CHIEF ENGINEER'
+                              : type === 'stamp'
+                                ? 'WARNING'
+                                : ''),
+                        subtitle: scene.hud_card?.subtitle || '',
+                        from_value: scene.hud_card?.from_value ?? 0,
+                        to_value: scene.hud_card?.to_value ?? 100,
+                        suffix: scene.hud_card?.suffix || '',
+                      },
+              });
+            }}
+            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+          >
+            <option value="none">None</option>
+            <option value="date_card">Date Card</option>
+            <option value="name_card">Name Card</option>
+            <option value="big_number">Big Number (Count-Up)</option>
+            <option value="stamp">Impact Stamp</option>
+          </select>
+
+          {scene.hud_card && scene.hud_card.type !== 'none' && (
+            <div className="space-y-1.5">
+              {scene.hud_card.type === 'big_number' ? (
+                <div className="grid grid-cols-3 gap-1.5">
+                  <input
+                    type="number"
+                    aria-label="HUD number start value"
+                    placeholder="From"
+                    value={scene.hud_card.from_value ?? 0}
+                    onChange={(e) =>
+                      onUpdateScene({
+                        hud_card: { ...scene.hud_card!, from_value: Number(e.target.value) || 0 },
+                      })
+                    }
+                    className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs font-mono text-white"
+                  />
+                  <input
+                    type="number"
+                    aria-label="HUD number end value"
+                    placeholder="To"
+                    value={scene.hud_card.to_value ?? 100}
+                    onChange={(e) =>
+                      onUpdateScene({
+                        hud_card: { ...scene.hud_card!, to_value: Number(e.target.value) || 0 },
+                      })
+                    }
+                    className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs font-mono text-white"
+                  />
+                  <input
+                    type="text"
+                    aria-label="HUD number suffix"
+                    placeholder="Suffix %"
+                    value={scene.hud_card.suffix || ''}
+                    onChange={(e) =>
+                      onUpdateScene({
+                        hud_card: { ...scene.hud_card!, suffix: e.target.value },
+                      })
+                    }
+                    className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white"
+                  />
+                </div>
+              ) : (
+                <input
+                  type="text"
+                  aria-label="HUD card title"
+                  placeholder="Card Title"
+                  value={scene.hud_card.title}
+                  onChange={(e) =>
+                    onUpdateScene({ hud_card: { ...scene.hud_card!, title: e.target.value } })
+                  }
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                />
+              )}
+              {scene.hud_card.type !== 'stamp' && (
+                <input
+                  type="text"
+                  aria-label="HUD card subtitle"
+                  placeholder="Subtitle (optional)"
+                  value={scene.hud_card.subtitle || ''}
+                  onChange={(e) =>
+                    onUpdateScene({ hud_card: { ...scene.hud_card!, subtitle: e.target.value } })
+                  }
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                />
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-800/70">
+          <div>
+            <label htmlFor="inspSfxBed" className="block text-[11px] text-slate-400 mb-1">
+              Ambience Bed
+            </label>
+            <select
+              id="inspSfxBed"
+              value={scene.sfx_bed || 'none'}
+              onChange={(e) => onUpdateScene({ sfx_bed: e.target.value as SfxBedType })}
+              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+            >
+              {PUPPETCAST_BEDS.map((b) => (
+                <option key={b} value={b}>
+                  {b === 'none' ? 'None' : b}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="inspSfxHit" className="block text-[11px] text-slate-400 mb-1">
+              Entry SFX
+            </label>
+            <div className="flex items-center gap-1">
+              <select
+                id="inspSfxHit"
+                value={scene.sfx_hit || 'none'}
+                onChange={(e) => onUpdateScene({ sfx_hit: e.target.value as SfxOneShotType })}
+                className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+              >
+                {PUPPETCAST_SHOTS.map((sh) => (
+                  <option key={sh} value={sh}>
+                    {sh === 'none' ? 'None' : sh}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                aria-label="Preview entry sound effect"
+                disabled={!scene.sfx_hit || scene.sfx_hit === 'none'}
+                onClick={() => playSfxOneShot(scene.sfx_hit || 'none')}
+                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-30 border border-slate-700 text-amber-300 transition shrink-0"
+              >
+                <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div>

@@ -15,13 +15,17 @@ import {
   SlidersHorizontal,
   Sparkles,
   Volume2,
+  Wand2,
   X,
 } from 'lucide-react';
 import type {
   AISettings,
   ProjectData,
   SceneItem,
+  SkillDefinition,
   StyleConfig,
+  TargetLanguage,
+  VideoFormat,
   VoiceoverSettings,
 } from './types/studio';
 import {
@@ -45,9 +49,12 @@ import {
   normalizeStyle,
   saveJsonStorage,
 } from './utils/studioLogic';
+import { BUILTIN_SKILLS, generatePuppetcastOfflineProject } from './utils/skills';
+import { playSfxOneShot, startSfxBed, stopSfxBed } from './utils/sfxSynth';
 import { renderFrameAtTime, syncSvgCache, type SvgCacheEntry } from './utils/canvasRenderer';
 import { SceneListPanel } from './components/SceneListPanel';
 import { SceneInspectorPanel } from './components/SceneInspectorPanel';
+import { SkillsPanel } from './components/SkillsPanel';
 import { VoiceoverPanel } from './components/VoiceoverPanel';
 import { AssetsInspectorPanel } from './components/AssetsInspectorPanel';
 import {
@@ -61,8 +68,8 @@ import {
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
-type MobileTab = 'preview' | 'scenes' | 'inspect' | 'voice' | 'assets';
-type InspectorTab = 'scene' | 'voice' | 'assets';
+type MobileTab = 'preview' | 'scenes' | 'skills' | 'inspect' | 'voice' | 'assets';
+type InspectorTab = 'skills' | 'scene' | 'voice' | 'assets';
 
 const SEGMENT_COLORS = [
   'bg-indigo-500/80',
@@ -87,13 +94,22 @@ export default function App() {
     ...DEFAULT_VOICEOVER_SETTINGS,
     ...loadJsonStorage<Partial<VoiceoverSettings>>(STORAGE_KEYS.VOICEOVER, {}),
   }));
+  const [customSkills, setCustomSkills] = useState<SkillDefinition[]>(() => {
+    const saved = loadJsonStorage<SkillDefinition[]>(STORAGE_KEYS.SKILLS, []);
+    return Array.isArray(saved) ? saved : [];
+  });
+  const [activeSkillId, setActiveSkillId] = useState<string>('puppetcast');
+  const [sfxEnabled, setSfxEnabled] = useState(true);
+  const [aiInitialTopic, setAIInitialTopic] = useState('');
+
+  const allSkills = useMemo(() => [...BUILTIN_SKILLS, ...customSkills], [customSkills]);
 
   const [selectedSceneIndex, setSelectedSceneIndex] = useState(0);
   const [selectedAssetKey, setSelectedAssetKey] = useState<string | null>(() => {
     const initial = normalizeProject(loadJsonStorage(STORAGE_KEYS.PROJECT, DEFAULT_PROJECT));
     return Object.keys(initial.assets)[0] || null;
   });
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('scene');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('skills');
   const [mobileTab, setMobileTab] = useState<MobileTab>('preview');
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -120,6 +136,8 @@ export default function App() {
   const audioMimeRef = useRef<string>('audio/mpeg');
   const voiceoverRef = useRef<VoiceoverSettings>(voiceoverSettings);
   const lastSpokenSceneIdxRef = useRef<number>(-1);
+  const lastSfxSceneIdxRef = useRef<number>(-1);
+  const sfxEnabledRef = useRef<boolean>(sfxEnabled);
 
   const [exportState, setExportState] = useState({
     open: false,
@@ -143,6 +161,7 @@ export default function App() {
   timeRef.current = currentTime;
   playingRef.current = isPlaying;
   voiceoverRef.current = voiceoverSettings;
+  sfxEnabledRef.current = sfxEnabled;
 
   const totalDuration = useMemo(() => getTotalDuration(projectData.scenes), [projectData.scenes]);
   const targetDurationSec = useMemo(
@@ -184,6 +203,10 @@ export default function App() {
     saveJsonStorage(STORAGE_KEYS.VOICEOVER, voiceoverSettings);
   }, [voiceoverSettings]);
 
+  useEffect(() => {
+    saveJsonStorage(STORAGE_KEYS.SKILLS, customSkills);
+  }, [customSkills]);
+
   // Sync SVG image cache & redraw
   useEffect(() => {
     syncSvgCache(svgCacheRef.current, projectData.assets, () => {
@@ -206,11 +229,12 @@ export default function App() {
     }
   }, [projectData.scenes.length, selectedSceneIndex]);
 
-  // Cleanup audio object URL, speech synthesis, and RAF on unmount
+  // Cleanup audio object URL, speech synthesis, SFX bed, and RAF on unmount
   useEffect(() => {
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       if (audioObjectUrlRef.current) URL.revokeObjectURL(audioObjectUrlRef.current);
+      stopSfxBed();
       if (typeof window !== 'undefined' && window.speechSynthesis) {
         try {
           window.speechSynthesis.cancel();
@@ -261,6 +285,18 @@ export default function App() {
     }
   }, []);
 
+  const triggerSceneSfx = useCallback((sceneIdx: number) => {
+    if (!sfxEnabledRef.current) return;
+    if (lastSfxSceneIdxRef.current === sceneIdx) return;
+    lastSfxSceneIdxRef.current = sceneIdx;
+    const sc = projectRef.current.scenes[sceneIdx];
+    if (!sc) return;
+    startSfxBed(sc.sfx_bed || 'none', 0.06);
+    if (sc.sfx_hit && sc.sfx_hit !== 'none') {
+      playSfxOneShot(sc.sfx_hit, 0.22);
+    }
+  }, []);
+
   const pausePlayback = useCallback(() => {
     playingRef.current = false;
     setIsPlaying(false);
@@ -273,6 +309,8 @@ export default function App() {
       audioElementRef.current.pause();
     }
     cancelBrowserSpeech();
+    stopSfxBed();
+    lastSfxSceneIdxRef.current = -1;
   }, [cancelBrowserSpeech]);
 
   const seekTo = useCallback(
@@ -320,11 +358,12 @@ export default function App() {
       if (info) {
         setSelectedSceneIndex((prev) => (prev === info.index ? prev : info.index));
         speakSceneIfEnabled(info.index);
+        triggerSceneSfx(info.index);
       }
 
       rafRef.current = requestAnimationFrame(tick);
     },
-    [drawNow, pausePlayback, seekTo, speakSceneIfEnabled],
+    [drawNow, pausePlayback, seekTo, speakSceneIfEnabled, triggerSceneSfx],
   );
 
   const startPlayback = useCallback(() => {
@@ -336,6 +375,8 @@ export default function App() {
     setIsPlaying(true);
     lastTsRef.current = null;
     lastSpokenSceneIdxRef.current = -1;
+    lastSfxSceneIdxRef.current = -1;
+    const info = getSceneAtTime(projectRef.current.scenes, timeRef.current);
     const audio = audioElementRef.current;
     if (audio) {
       audio.currentTime = Math.min(
@@ -343,12 +384,12 @@ export default function App() {
         Number.isFinite(audio.duration) ? audio.duration : timeRef.current,
       );
       audio.play().catch(() => {});
-    } else {
-      const info = getSceneAtTime(projectRef.current.scenes, timeRef.current);
-      if (info) speakSceneIfEnabled(info.index);
+    } else if (info) {
+      speakSceneIfEnabled(info.index);
     }
+    if (info) triggerSceneSfx(info.index);
     rafRef.current = requestAnimationFrame(tick);
-  }, [seekTo, speakSceneIfEnabled, tick]);
+  }, [seekTo, speakSceneIfEnabled, tick, triggerSceneSfx]);
 
   const togglePlayPause = useCallback(() => {
     if (playingRef.current) pausePlayback();
@@ -864,7 +905,25 @@ export default function App() {
           </button>
           <button
             type="button"
-            onClick={() => setAIModalOpen(true)}
+            onClick={() => {
+              setInspectorTab('skills');
+              setMobileTab('skills');
+            }}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition whitespace-nowrap shrink-0 ${
+              inspectorTab === 'skills'
+                ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-amber-300'
+            }`}
+          >
+            <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Skills</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAIInitialTopic('');
+              setAIModalOpen(true);
+            }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition whitespace-nowrap shrink-0"
           >
             <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
@@ -935,6 +994,20 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => setMobileTab('skills')}
+            aria-label="Open Skills panel"
+            className={`lg:hidden inline-flex items-center gap-1 px-2.5 min-h-[36px] rounded-lg border text-xs font-medium transition shrink-0 ${
+              mobileTab === 'skills'
+                ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                : 'bg-slate-800 border-slate-700 text-amber-300'
+            }`}
+          >
+            <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Skills</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setMobileMenuOpen(true)}
             aria-label="Open studio tools menu"
             className="lg:hidden min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700 transition"
@@ -992,13 +1065,16 @@ export default function App() {
           <div className="flex-1 min-h-0 w-full flex items-center justify-center p-3 lg:p-5 overflow-hidden">
             <canvas
               ref={canvasRef}
-              width={styleConfig.width}
-              height={styleConfig.height}
+              width={projectData.format === 'long' ? 1920 : styleConfig.width}
+              height={projectData.format === 'long' ? 1080 : styleConfig.height}
               data-testid="preview-canvas"
               data-playing={isPlaying ? 'true' : 'false'}
               data-scene-index={selectedSceneIndex}
-              aria-label={`Live 9:16 video preview showing scene ${selectedSceneIndex + 1}`}
-              className="max-h-full max-w-full aspect-[9/16] rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl shadow-black/70"
+              data-format={projectData.format || 'short'}
+              aria-label={`Live ${projectData.format === 'long' ? '16:9' : '9:16'} video preview showing scene ${selectedSceneIndex + 1}`}
+              className={`max-h-full max-w-full ${
+                projectData.format === 'long' ? 'aspect-[16/9]' : 'aspect-[9/16]'
+              } rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl shadow-black/70`}
             />
           </div>
 
@@ -1113,72 +1189,124 @@ export default function App() {
           </div>
         </section>
 
-        {/* RIGHT INSPECTOR: Scene Properties, Voiceover & SVG Assets */}
+        {/* RIGHT INSPECTOR: Skills, Scene Properties, Voiceover & SVG Assets */}
         <aside
           className={`${
-            mobileTab === 'inspect' || mobileTab === 'voice' || mobileTab === 'assets'
+            mobileTab === 'skills' ||
+            mobileTab === 'inspect' ||
+            mobileTab === 'voice' ||
+            mobileTab === 'assets'
               ? 'flex w-full'
               : 'hidden'
           } lg:flex lg:w-80 xl:w-96 shrink-0 bg-slate-900/70 lg:border-l border-slate-800 flex-col min-h-0`}
         >
           {/* Desktop Inspector Tabs */}
           <div className="hidden lg:flex border-b border-slate-800 bg-slate-900 shrink-0" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={inspectorTab === 'scene'}
-              onClick={() => setInspectorTab('scene')}
-              className={`flex-1 py-2.5 text-xs font-semibold border-b-2 transition ${
-                inspectorTab === 'scene'
-                  ? 'border-indigo-500 text-indigo-300'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Scene Inspector
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={inspectorTab === 'voice'}
-              onClick={() => setInspectorTab('voice')}
-              className={`flex-1 py-2.5 text-xs font-semibold border-b-2 transition ${
-                inspectorTab === 'voice'
-                  ? 'border-indigo-500 text-indigo-300'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Voiceover
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={inspectorTab === 'assets'}
-              onClick={() => setInspectorTab('assets')}
-              className={`flex-1 py-2.5 text-xs font-semibold border-b-2 transition ${
-                inspectorTab === 'assets'
-                  ? 'border-indigo-500 text-indigo-300'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              SVG Assets
-            </button>
+            {(
+              [
+                { id: 'skills', label: 'Skills' },
+                { id: 'scene', label: 'Scene' },
+                { id: 'voice', label: 'Voiceover' },
+                { id: 'assets', label: 'Assets' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === tab.id}
+                onClick={() => setInspectorTab(tab.id)}
+                className={`flex-1 py-2.5 text-xs font-semibold border-b-2 transition whitespace-nowrap ${
+                  inspectorTab === tab.id
+                    ? 'border-indigo-500 text-indigo-300'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
 
           {/* Mobile Section Heading */}
           <div className="lg:hidden px-4 py-3 border-b border-slate-800 bg-slate-900 shrink-0">
             <h2 className="text-sm font-semibold text-white">
-              {mobileTab === 'assets'
-                ? 'SVG Assets'
-                : mobileTab === 'voice'
-                  ? 'Voiceover & Audio Sync'
-                  : 'Scene Inspector'}
+              {mobileTab === 'skills'
+                ? 'Skill Segments'
+                : mobileTab === 'assets'
+                  ? 'SVG Assets'
+                  : mobileTab === 'voice'
+                    ? 'Voiceover & Audio Sync'
+                    : 'Scene Inspector'}
             </h2>
           </div>
 
           <div className="flex-1 overflow-y-auto studio-scroll">
             <div
               className={
-                mobileTab === 'assets' || mobileTab === 'voice'
+                mobileTab === 'skills'
+                  ? 'block'
+                  : mobileTab === 'inspect' || mobileTab === 'voice' || mobileTab === 'assets'
+                    ? 'hidden'
+                    : inspectorTab === 'skills'
+                      ? 'block'
+                      : 'hidden'
+              }
+            >
+              <SkillsPanel
+                skills={allSkills}
+                activeSkillId={activeSkillId}
+                projectData={projectData}
+                targetLanguage={aiSettings.targetLanguage || 'en'}
+                targetDurationSec={targetDurationSec}
+                sfxEnabled={sfxEnabled}
+                onSelectSkill={setActiveSkillId}
+                onAddCustomSkill={(sk) => setCustomSkills((prev) => [...prev, sk])}
+                onDeleteCustomSkill={(id) => {
+                  setCustomSkills((prev) => prev.filter((s) => s.id !== id));
+                  if (activeSkillId === id) setActiveSkillId('puppetcast');
+                }}
+                onTogglePaperGrain={(enabled) =>
+                  setProjectData((prev) => {
+                    const next = { ...prev, paper_grain: enabled };
+                    projectRef.current = next;
+                    return next;
+                  })
+                }
+                onToggleFormat={(fmt: VideoFormat) =>
+                  setProjectData((prev) => {
+                    const next = { ...prev, format: fmt };
+                    projectRef.current = next;
+                    return next;
+                  })
+                }
+                onToggleSfxEnabled={setSfxEnabled}
+                onChangeLanguage={(lang: TargetLanguage) => {
+                  setAISettings((prev) => ({ ...prev, targetLanguage: lang }));
+                  setVoiceoverSettings((prev) => ({ ...prev, language: lang }));
+                }}
+                onChangeDuration={handleUpdateTargetDuration}
+                onGenerateInstant={(topic, fmt, dur, lang) => {
+                  const generated = generatePuppetcastOfflineProject(topic, fmt, dur, lang);
+                  loadNormalizedProject(generated);
+                  setAISettings((prev) => ({ ...prev, targetDurationSec: dur, targetLanguage: lang }));
+                  setMobileTab('preview');
+                  setInspectorTab('scene');
+                }}
+                onOpenAIGenerator={(topic) => {
+                  setAIInitialTopic(topic);
+                  setAIModalOpen(true);
+                }}
+                onJumpToScene={(idx) => {
+                  handleSelectScene(idx);
+                  setInspectorTab('scene');
+                  if (mobileTab === 'skills') setMobileTab('preview');
+                }}
+              />
+            </div>
+
+            <div
+              className={
+                mobileTab === 'assets' || mobileTab === 'voice' || mobileTab === 'skills'
                   ? 'hidden'
                   : mobileTab === 'inspect'
                     ? 'block'
@@ -1199,7 +1327,7 @@ export default function App() {
               className={
                 mobileTab === 'voice'
                   ? 'block'
-                  : mobileTab === 'inspect' || mobileTab === 'assets'
+                  : mobileTab === 'inspect' || mobileTab === 'assets' || mobileTab === 'skills'
                     ? 'hidden'
                     : inspectorTab === 'voice'
                       ? 'block'
@@ -1230,7 +1358,7 @@ export default function App() {
               className={
                 mobileTab === 'assets'
                   ? 'block'
-                  : mobileTab === 'inspect' || mobileTab === 'voice'
+                  : mobileTab === 'inspect' || mobileTab === 'voice' || mobileTab === 'skills'
                     ? 'hidden'
                     : inspectorTab === 'assets'
                       ? 'block'
@@ -1302,6 +1430,11 @@ export default function App() {
         styleConfig={styleConfig}
         aiSettings={aiSettings}
         voiceoverSettings={voiceoverSettings}
+        skills={allSkills}
+        activeSkillId={activeSkillId}
+        initialTopic={aiInitialTopic}
+        videoFormat={projectData.format || 'short'}
+        onSelectSkill={setActiveSkillId}
         onUpdateSettings={(patch) => {
           setAISettings((prev) => ({ ...prev, ...patch }));
           if (patch.targetDurationSec !== undefined) {

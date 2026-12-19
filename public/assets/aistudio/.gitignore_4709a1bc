@@ -1,0 +1,8 @@
+node_modules
+out/
+render.log
+__pycache__/
+*.pyc
+voice/
+templates/remotion/public/
+.DS_Store

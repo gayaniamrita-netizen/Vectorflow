@@ -1643,6 +1643,283 @@ function renderSingleSceneVisual(
   }
 }
 
+// --- Puppetcast Visual Craft Enhancements (Palette Moods, Weather, Paper Grain, HUD Cards) ---
+
+const MOOD_GRADIENTS: Record<string, [string, string, number]> = {
+  morning: ['#38bdf8', '#fde68a', 0.22],
+  noon: ['#0ea5e9', '#e0f2fe', 0.14],
+  peach: ['#fb7185', '#fdba74', 0.28],
+  gold: ['#f59e0b', '#fef08a', 0.26],
+  violet_storm: ['#4c1d95', '#0f766e', 0.36],
+  rose_dawn: ['#be123c', '#fda4af', 0.26],
+  night: ['#020617', '#1e1b4b', 0.42],
+};
+
+let cachedGrainCanvas: HTMLCanvasElement | null = null;
+
+function ensurePaperGrainCanvas(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (cachedGrainCanvas) return cachedGrainCanvas;
+  const gw = 256;
+  const gh = 256;
+  const gc = document.createElement('canvas');
+  gc.width = gw;
+  gc.height = gh;
+  const gctx = gc.getContext('2d');
+  if (!gctx) return null;
+  const img = gctx.createImageData(gw, gh);
+  // Fixed seed matching puppetcast/scripts/grain.py so texture never flickers
+  let seed = 7;
+  for (let i = 0; i < img.data.length; i += 4) {
+    seed = (seed * 16807) % 2147483647;
+    const v = 104 + Math.floor(((seed % 1000) / 1000) * 48);
+    img.data[i] = v;
+    img.data[i + 1] = v;
+    img.data[i + 2] = v;
+    img.data[i + 3] = 255;
+  }
+  gctx.putImageData(img, 0, 0);
+  cachedGrainCanvas = gc;
+  return gc;
+}
+
+function renderPaletteMoodWash(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  mood: SceneItem['palette_mood'],
+): void {
+  if (!mood || mood === 'auto') return;
+  const spec = MOOD_GRADIENTS[mood];
+  if (!spec) return;
+  const [topColor, botColor, alpha] = spec;
+  const grad = c.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, hexToRgba(topColor, alpha));
+  grad.addColorStop(0.55, hexToRgba(botColor, alpha * 0.45));
+  grad.addColorStop(1, 'transparent');
+  c.save();
+  c.fillStyle = grad;
+  c.fillRect(0, 0, W, H);
+  c.restore();
+}
+
+function renderWeatherLayer(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  weather: SceneItem['weather'],
+  localTime: number,
+): void {
+  if (!weather || weather === 'none') return;
+  c.save();
+
+  if (weather === 'wind' || weather === 'storm') {
+    c.strokeStyle = 'rgba(226, 232, 240, 0.28)';
+    c.lineWidth = 3;
+    c.lineCap = 'round';
+    for (let i = 0; i < 14; i++) {
+      const speed = 280 + (i % 4) * 90;
+      const y = ((i * 137) % Math.max(200, H - 120)) + 60;
+      const x = ((localTime * speed + i * 211) % (W + 260)) - 130;
+      const len = 75 + (i % 3) * 45;
+      c.beginPath();
+      c.moveTo(x, y);
+      c.lineTo(x + len, y + 6);
+      c.stroke();
+    }
+  }
+
+  if (weather === 'rain' || weather === 'storm') {
+    const count = weather === 'storm' ? 75 : 46;
+    c.strokeStyle = weather === 'storm' ? 'rgba(186, 230, 253, 0.42)' : 'rgba(186, 230, 253, 0.30)';
+    c.lineWidth = weather === 'storm' ? 3 : 2;
+    c.lineCap = 'round';
+    for (let i = 0; i < count; i++) {
+      const px = ((i * 97 + localTime * (weather === 'storm' ? 340 : 120)) % (W + 120)) - 60;
+      const py = ((i * 193 + localTime * (weather === 'storm' ? 1150 : 880)) % (H + 140)) - 70;
+      const slant = weather === 'storm' ? -22 : -8;
+      c.beginPath();
+      c.moveTo(px, py);
+      c.lineTo(px + slant, py + 44);
+      c.stroke();
+    }
+  }
+
+  // Smoothly ramped lightning for storm mood (never a harsh 1-frame white flash)
+  if (weather === 'storm') {
+    const cycle = localTime % 4.6;
+    if (cycle > 1.3 && cycle < 1.75) {
+      const u = (cycle - 1.3) / 0.45;
+      const flashAlpha = (u < 0.2 ? u / 0.2 : Math.max(0, 1 - (u - 0.2) / 0.8)) * 0.22;
+      c.fillStyle = `rgba(224, 242, 254, ${flashAlpha.toFixed(3)})`;
+      c.fillRect(0, 0, W, H);
+    }
+  }
+
+  c.restore();
+}
+
+function renderPaperGrainOverlay(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+): void {
+  const gc = ensurePaperGrainCanvas();
+  if (!gc) return;
+  const pattern = c.createPattern(gc, 'repeat');
+  if (!pattern) return;
+  c.save();
+  c.globalCompositeOperation = 'soft-light';
+  // Kept strictly <= 0.24 so painted characters stay crisp and never muddy
+  c.globalAlpha = 0.22;
+  c.fillStyle = pattern;
+  c.fillRect(0, 0, W, H);
+  c.restore();
+}
+
+function renderHudCard(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  style: StyleConfig,
+  card: SceneItem['hud_card'],
+  localTime: number,
+  duration: number,
+): void {
+  if (!card || card.type === 'none') return;
+  const portrait = H >= W;
+  const startSec = clamp(card.at_pct ?? 0.08, 0, 0.7) * duration;
+  if (localTime < startSec) return;
+  const t = localTime - startSec;
+  const enter = easeOutCubic(clamp(t / 0.35, 0, 1));
+  const pal = style.palette;
+
+  c.save();
+  if (card.type === 'date_card') {
+    const text = (card.title || '').trim();
+    const sub = (card.subtitle || '').trim();
+    if (!text) {
+      c.restore();
+      return;
+    }
+    const font = getEffectiveFontFamily(style.fonts.heading, text);
+    c.font = `800 ${portrait ? 34 : 30}px ${font}`;
+    const boxW = Math.min(W - 120, Math.max(290, c.measureText(text).width + 72));
+    const boxH = sub ? (portrait ? 108 : 96) : 70;
+    const x = portrait ? 54 : 64;
+    const y = portrait ? 235 : 64;
+    c.globalAlpha = enter;
+    c.translate(x, y + (1 - enter) * -18);
+    drawRoundedRectPath(c, 0, 0, boxW, boxH, 16);
+    c.fillStyle = 'rgba(15, 23, 42, 0.9)';
+    c.fill();
+    c.lineWidth = 4;
+    c.strokeStyle = '#FFC93C';
+    c.stroke();
+    c.fillStyle = '#FFC93C';
+    c.textAlign = 'left';
+    c.textBaseline = 'top';
+    c.fillText(text, 28, 18);
+    if (sub) {
+      c.font = `600 ${portrait ? 24 : 22}px ${getEffectiveFontFamily(style.fonts.body, sub)}`;
+      c.fillStyle = '#e2e8f0';
+      c.fillText(sub, 28, portrait ? 62 : 56);
+    }
+    c.restore();
+    return;
+  }
+
+  if (card.type === 'name_card') {
+    const text = (card.title || '').trim();
+    const sub = (card.subtitle || '').trim();
+    if (!text) {
+      c.restore();
+      return;
+    }
+    const font = getEffectiveFontFamily(style.fonts.heading, text);
+    c.font = `800 ${portrait ? 34 : 30}px ${font}`;
+    const w = Math.min(W - 140, Math.max(300, c.measureText(text).width + 82));
+    const h = sub ? 104 : 68;
+    const x = portrait ? 54 : 68;
+    const y = portrait ? H * 0.61 : H * 0.62;
+    c.globalAlpha = enter;
+    c.translate(x + (1 - enter) * -28, y);
+    drawRoundedRectPath(c, 0, 0, w, h, 14);
+    c.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    c.fill();
+    c.fillStyle = '#FFC93C';
+    c.fillRect(0, 12, 10, h - 24);
+    c.textAlign = 'left';
+    c.textBaseline = 'top';
+    c.fillStyle = '#f8fafc';
+    c.fillText(text, 28, 16);
+    if (sub) {
+      c.font = `600 22px ${getEffectiveFontFamily(style.fonts.body, sub)}`;
+      c.fillStyle = '#cbd5e1';
+      c.fillText(sub, 28, 60);
+    }
+    c.restore();
+    return;
+  }
+
+  if (card.type === 'big_number') {
+    const fromVal = Number(card.from_value ?? 0);
+    const toVal = Number(card.to_value ?? 100);
+    const countP = easeOutExpo(clamp(t / Math.min(1.6, Math.max(0.6, duration * 0.48)), 0, 1));
+    const val = Math.round(fromVal + (toVal - fromVal) * countP);
+    const text = `${val.toLocaleString()}${card.suffix || ''}`;
+    const cx = portrait ? W / 2 : W * 0.78;
+    const cy = portrait ? 320 : H * 0.36;
+    c.globalAlpha = enter;
+    c.translate(cx, cy);
+    c.scale(0.84 + 0.16 * enter, 0.84 + 0.16 * enter);
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.font = `900 ${portrait ? 128 : 112}px ${style.fonts.heading}`;
+    c.lineWidth = 14;
+    c.strokeStyle = 'rgba(15, 23, 42, 0.92)';
+    c.strokeText(text, 0, 0);
+    c.fillStyle = '#FFC93C';
+    c.fillText(text, 0, 0);
+    if (card.subtitle) {
+      c.font = `700 ${portrait ? 30 : 26}px ${getEffectiveFontFamily(style.fonts.body, card.subtitle)}`;
+      c.strokeStyle = 'rgba(15, 23, 42, 0.9)';
+      c.lineWidth = 8;
+      c.strokeText(card.subtitle, 0, portrait ? 78 : 70);
+      c.fillStyle = pal.text_primary;
+      c.fillText(card.subtitle, 0, portrait ? 78 : 70);
+    }
+    c.restore();
+    return;
+  }
+
+  if (card.type === 'stamp') {
+    const text = (card.title || 'VERIFIED').toUpperCase();
+    const slam = t < 0.22 ? 1.5 - 0.5 * easeOutCubic(t / 0.22) : 1;
+    const cx = portrait ? W * 0.52 : W * 0.72;
+    const cy = portrait ? H * 0.32 : H * 0.34;
+    c.globalAlpha = clamp(t / 0.12, 0, 1);
+    c.translate(cx, cy);
+    c.rotate(-0.14);
+    c.scale(slam, slam);
+    c.font = `900 ${portrait ? 48 : 42}px ${getEffectiveFontFamily(style.fonts.heading, text)}`;
+    const tw = Math.min(W - 140, c.measureText(text).width + 64);
+    drawRoundedRectPath(c, -tw / 2, -40, tw, 80, 12);
+    c.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    c.fill();
+    c.lineWidth = 7;
+    c.strokeStyle = '#f43f5e';
+    c.stroke();
+    c.fillStyle = '#fda4af';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(text, 0, 2);
+    c.restore();
+    return;
+  }
+  c.restore();
+}
+
 export function renderFrameAtTime(
   canvas: HTMLCanvasElement,
   style: StyleConfig,
@@ -1653,8 +1930,9 @@ export function renderFrameAtTime(
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  const W = Number(style.width) || 1080;
-  const H = Number(style.height) || 1920;
+  const isLong = project.format === 'long';
+  const W = isLong ? 1920 : Number(style.width) || 1080;
+  const H = isLong ? 1080 : Number(style.height) || 1920;
   if (canvas.width !== W || canvas.height !== H) {
     canvas.width = W;
     canvas.height = H;
@@ -1693,7 +1971,12 @@ export function renderFrameAtTime(
     if (pCtx && cCtx) {
       const prevDur = Math.max(0.5, prevScene.duration_sec || 4);
       renderSingleSceneVisual(pCtx, W, H, style, svgCache, prevScene, prevDur, prevDur);
+      renderPaletteMoodWash(pCtx, W, H, prevScene.palette_mood);
+      renderWeatherLayer(pCtx, W, H, prevScene.weather, prevDur);
+
       renderSingleSceneVisual(cCtx, W, H, style, svgCache, scene, localTime, duration);
+      renderPaletteMoodWash(cCtx, W, H, scene.palette_mood);
+      renderWeatherLayer(cCtx, W, H, scene.weather, localTime);
 
       ctx.save();
       ctx.clearRect(0, 0, W, H);
@@ -1729,10 +2012,22 @@ export function renderFrameAtTime(
       ctx.restore();
     } else {
       renderSingleSceneVisual(ctx, W, H, style, svgCache, scene, localTime, duration);
+      renderPaletteMoodWash(ctx, W, H, scene.palette_mood);
+      renderWeatherLayer(ctx, W, H, scene.weather, localTime);
     }
   } else {
     renderSingleSceneVisual(ctx, W, H, style, svgCache, scene, localTime, duration);
+    renderPaletteMoodWash(ctx, W, H, scene.palette_mood);
+    renderWeatherLayer(ctx, W, H, scene.weather, localTime);
   }
+
+  // Subtle fixed-seed painted paper grain overlay (puppetcast grain.py)
+  if (project.paper_grain) {
+    renderPaperGrainOverlay(ctx, W, H);
+  }
+
+  // Screen-space HUD card (NameCard, BigNumber count-up, Stamp, DateCard)
+  renderHudCard(ctx, W, H, style, scene.hud_card, localTime, duration);
 
   // Subtle bottom readability scrim for story beats before drawing crisp captions on top
   if (scene.template === 'story_beat' && scene.narration && scene.narration.trim()) {
