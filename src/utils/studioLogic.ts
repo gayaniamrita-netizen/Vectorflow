@@ -1,15 +1,19 @@
 import type {
   AnimationType,
+  AssetActionCue,
   AssetCategory,
+  BackgroundCue,
   BackgroundTheme,
   CameraEase,
   CameraFraming,
   CameraKeyframe,
   CaptionStyleMode,
+  CharacterExpression,
   DiagramOverlay,
   DiagramOverlayKind,
   ElevenLabsVoiceOption,
   GeminiModelOption,
+  MouthState,
   Placement,
   PlacementAmbient,
   PlacementLayer,
@@ -322,7 +326,7 @@ export function classifyAssetCategory(assetId: string, label = ''): AssetCategor
     return 'person';
   }
   if (
-    /(tbm|drill|bore|boring|cutter|machine|excavator|rig|crane|engine|pump|truck|robot|gear|hammer|saw|යන්ත්‍ර|විදුම්)/.test(
+    /(tbm|drill|bore|boring|cutter|machine|excavator|rig|crane|engine|pump|truck|robot|gear|hammer|saw|turbine|motor|generator|යන්ත්‍ර|විදුම්)/.test(
       hay,
     )
   ) {
@@ -345,6 +349,30 @@ export function classifyAssetCategory(assetId: string, label = ''): AssetCategor
   return 'general';
 }
 
+const VALID_EXPRESSIONS: ReadonlyArray<CharacterExpression> = [
+  'neutral',
+  'happy',
+  'excited',
+  'focused',
+  'surprised',
+  'talking',
+  'worried',
+];
+
+function isValidExpression(val: unknown): val is CharacterExpression {
+  return typeof val === 'string' && (VALID_EXPRESSIONS as readonly string[]).includes(val);
+}
+
+export function isSafeImageUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (/^(https?:\/\/|data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,|blob:|\/)/i.test(trimmed)) {
+    return trimmed;
+  }
+  return undefined;
+}
+
 export function resolveCharacterAnimation(
   rawAction: unknown,
   assetId: string,
@@ -356,18 +384,40 @@ export function resolveCharacterAnimation(
   const narr = narration.toLowerCase();
 
   if (category === 'person') {
-    if (actionStr === 'walk' || actionStr === 'point_inspect' || actionStr === 'stand_idle') {
+    if (
+      actionStr === 'walk' ||
+      actionStr === 'point_inspect' ||
+      actionStr === 'stand_idle' ||
+      actionStr === 'cheer' ||
+      actionStr === 'wave' ||
+      actionStr === 'explain' ||
+      actionStr === 'nod' ||
+      actionStr === 'work_type'
+    ) {
       return actionStr;
     }
     if (actionStr === 'fade_in') return 'fade_in';
+    if (/(cheer|celebrat|victory|hurray|hooray|success|triumph|proud|joy|happy|won|win|ජය|සතුට|ප්‍රීති|සාර්ථක)/.test(narr)) {
+      return 'cheer';
+    }
+    if (/(wave|hello|welcome|greet|goodbye|bye|ආයුබෝවන්)/.test(narr)) return 'wave';
+    if (/(explain|show|how|why|because|mean|understand|teach|learn|discover|transfer|පැහැදිලි|පෙන්ව|කොහොමද)/.test(narr)) {
+      return 'explain';
+    }
     if (/(walk|move|step|cross|approach|enter|ඇවිද|ගමන්)/.test(narr)) return 'walk';
     if (/(point|inspect|check|measure|look|examine|verify|පරීක්ෂා|මනි)/.test(narr))
       return 'point_inspect';
+    if (/(type|control|operate|work|repair|build|fix|වැඩ|ක්‍රියා)/.test(narr)) return 'work_type';
     return 'stand_idle';
   }
 
   if (category === 'structure') {
-    if (actionStr === 'static' || actionStr === 'fade_in' || actionStr === 'zoom_in') {
+    if (
+      actionStr === 'static' ||
+      actionStr === 'fade_in' ||
+      actionStr === 'zoom_in' ||
+      actionStr === 'build_rise'
+    ) {
       return actionStr;
     }
     return 'static';
@@ -378,6 +428,7 @@ export function resolveCharacterAnimation(
       if (
         actionStr === 'drill_bore' ||
         actionStr === 'operate_steady' ||
+        actionStr === 'spin_gear' ||
         actionStr === 'fade_in' ||
         actionStr === 'static'
       ) {
@@ -385,6 +436,7 @@ export function resolveCharacterAnimation(
       }
     }
     if (/(drill|bore|excavat|cut|dig|carve|tunnel|විදුම්|කැණීම්)/.test(narr)) return 'drill_bore';
+    if (/(spin|gear|turbine|motor|wheel|rotate|engine|භ්‍රමණ)/.test(narr)) return 'spin_gear';
     return 'operate_steady';
   }
 
@@ -575,6 +627,41 @@ export function normalizeProject(raw: unknown): ProjectData {
       ) {
         placement.ambient = p.ambient as PlacementAmbient;
       }
+      if (isValidExpression(p.expression)) {
+        placement.expression = p.expression;
+      }
+      if (typeof p.look_at === 'string' && p.look_at.trim()) {
+        placement.look_at = p.look_at.trim();
+      }
+      if (p.depth_3d !== undefined && Number.isFinite(Number(p.depth_3d))) {
+        placement.depth_3d = clamp(Number(p.depth_3d), 0, 1);
+      }
+      if (p.realism_mode === 'auto' || p.realism_mode === 'stylized_3d' || p.realism_mode === 'flat') {
+        placement.realism_mode = p.realism_mode;
+      }
+      if (Array.isArray(p.action_cues)) {
+        const parsedCues: AssetActionCue[] = p.action_cues
+          .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+          .map((c) => {
+            const cue: AssetActionCue = {
+              start_pct: clamp(Number(c.start_pct ?? 0), 0, 1),
+              action: resolveCharacterAnimation(c.action, asset_id, label, narration),
+            };
+            if (c.end_pct !== undefined && Number.isFinite(Number(c.end_pct))) {
+              cue.end_pct = clamp(Number(c.end_pct), cue.start_pct, 1);
+            }
+            if (isValidExpression(c.expression)) cue.expression = c.expression;
+            if (typeof c.target_asset_id === 'string' && c.target_asset_id.trim()) {
+              cue.target_asset_id = c.target_asset_id.trim();
+            }
+            if (typeof c.label === 'string' && c.label.trim()) {
+              cue.label = c.label.trim();
+            }
+            return cue;
+          })
+          .sort((a, b) => a.start_pct - b.start_pct);
+        if (parsedCues.length > 0) placement.action_cues = parsedCues;
+      }
       return placement;
     };
 
@@ -762,6 +849,37 @@ export function normalizeProject(raw: unknown): ProjectData {
         typeof s.custom_background_svg === 'string' && sanitizeSvgContent(s.custom_background_svg).trim()
           ? sanitizeSvgContent(s.custom_background_svg)
           : undefined,
+      background_image_url: isSafeImageUrl(s.background_image_url),
+      background_cues: Array.isArray(s.background_cues)
+        ? s.background_cues
+            .filter((bc): bc is Record<string, unknown> => Boolean(bc && typeof bc === 'object'))
+            .map((bc): BackgroundCue => {
+              const normTheme = normalizeBackgroundThemeAlias(bc.theme) ?? 'clean_studio';
+              const tr =
+                bc.transition === 'wipe' || bc.transition === 'zoom' || bc.transition === 'crossfade'
+                  ? bc.transition
+                  : 'crossfade';
+              const cue: BackgroundCue = {
+                at_pct: clamp(Number(bc.at_pct ?? 0), 0, 1),
+                theme: normTheme,
+                transition: tr,
+              };
+              const safeImg = isSafeImageUrl(bc.image_url);
+              if (safeImg) cue.image_url = safeImg;
+              return cue;
+            })
+            .sort((a, b) => a.at_pct - b.at_pct)
+        : undefined,
+      track_asset_id:
+        typeof s.track_asset_id === 'string' && s.track_asset_id.trim()
+          ? s.track_asset_id.trim()
+          : undefined,
+      camera_zoom:
+        s.camera_zoom !== undefined && Number.isFinite(Number(s.camera_zoom))
+          ? clamp(Number(s.camera_zoom), 1.0, 3.0)
+          : undefined,
+      auto_direct: typeof s.auto_direct === 'boolean' ? s.auto_direct : undefined,
+      enable_3d_depth: typeof s.enable_3d_depth === 'boolean' ? s.enable_3d_depth : undefined,
       palette_mood:
         rawMood && validMoods.includes(rawMood)
           ? (rawMood as import('../types/studio').PaletteMood)
@@ -980,8 +1098,48 @@ export interface InterpolatedCameraState {
 }
 
 /**
+ * Logarithmically interpolates zoom so zoom-in/zoom-out feels optically constant-speed
+ * (matching professional NLE/compositor cameras like After Effects & DaVinci Resolve).
+ */
+export function opticalZoomLerp(zA: number, zB: number, u: number): number {
+  const safeA = Math.max(0.25, zA || 1);
+  const safeB = Math.max(0.25, zB || 1);
+  return Math.exp(Math.log(safeA) + (Math.log(safeB) - Math.log(safeA)) * clamp(u, 0, 1));
+}
+
+/**
+ * Clamps camera translation strictly inside the scaled canvas bounds so panning,
+ * zooming, or tracking a moving asset NEVER exposes empty bars at viewport edges.
+ */
+export function clampCameraTranslation(
+  translateX: number,
+  translateY: number,
+  scale: number,
+  width: number,
+  height: number,
+): { translateX: number; translateY: number } {
+  const s = Math.max(1.0, scale || 1.0);
+  const maxX = Math.max(0, (width * (s - 1)) / 2);
+  const maxY = Math.max(0, (height * (s - 1)) / 2);
+  return {
+    translateX: clamp(translateX, -maxX, maxX),
+    translateY: clamp(translateY, -maxY, maxY),
+  };
+}
+
+/**
+ * Returns subtle 3D depth parallax multiplier per layer so camera pans shift
+ * foreground, midground, and background planes independently.
+ */
+export function getLayerParallaxFactor(layer?: PlacementLayer): number {
+  if (layer === 'background') return 0.42;
+  if (layer === 'foreground') return 1.16;
+  return 1.0;
+}
+
+/**
  * Sorts keyframes by t, clamps before/after endpoints, and smoothly interpolates
- * normalized focal point (x, y) and zoom using the target keyframe's ease curve.
+ * normalized focal point (x, y) and optical log-zoom using the target keyframe's ease curve.
  */
 export function interpolateCameraKeyframes(
   keyframes: CameraKeyframe[],
@@ -1011,11 +1169,16 @@ export function interpolateCameraKeyframes(
     const b = sorted[i + 1];
     if (localTime >= a.t && localTime <= b.t) {
       const span = Math.max(0.0001, b.t - a.t);
-      const u = applyCameraEase((localTime - a.t) / span, b.ease || a.ease || 'inOutCubic');
+      const easeCurve = b.ease || a.ease || 'inOutCubic';
+      const u = applyCameraEase((localTime - a.t) / span, easeCurve);
+      const zoom =
+        easeCurve === 'linear'
+          ? (a.zoom || 1) + ((b.zoom || 1) - (a.zoom || 1)) * u
+          : opticalZoomLerp(a.zoom || 1, b.zoom || 1, u);
       return {
         x: clamp(a.x + (b.x - a.x) * u, 0, 1),
         y: clamp(a.y + (b.y - a.y) * u, 0, 1),
-        zoom: clamp(a.zoom + (b.zoom - a.zoom) * u, 0.5, 4),
+        zoom: clamp(zoom, 0.5, 4),
       };
     }
   }
@@ -1026,40 +1189,114 @@ export interface UnifiedCameraTransform extends CameraTransform {
   focalX: number;
   focalY: number;
   hasKeyframes: boolean;
+  isTracking: boolean;
 }
 
 /**
- * Computes an un-damped unified world camera transform when `camera_keyframes` exist,
- * otherwise falls back cleanly to the legacy `scene.camera` framing enum.
+ * Evaluates a tracked asset's smoothed studio focal position with velocity look-ahead
+ * (lead room) and caption-safe vertical offset so bottom captions never cover feet/hands.
+ */
+export function getTrackedAssetFocalPoint(
+  placement: Placement,
+  localTime: number,
+  duration: number,
+  isPortrait: boolean,
+): { x: number; y: number } {
+  const dur = Math.max(0.5, duration || 5.0);
+  const enterAt = placement.enter_at ?? 0;
+  const effNow = Math.max(0, localTime - enterAt);
+  const effAhead = Math.max(0, localTime + 0.22 - enterAt);
+  const nowPath = getPlacementPathCoords(placement, clamp(effNow / dur, 0, 1));
+  const aheadPath = getPlacementPathCoords(placement, clamp(effAhead / dur, 0, 1));
+  const vx = aheadPath.x - nowPath.x;
+  const vy = aheadPath.y - nowPath.y;
+  // Subtle lead room ahead of motion + upward framing bias for caption safety
+  const leadX = clamp(vx * 0.45, -0.06, 0.06);
+  const leadY = clamp(vy * 0.25, -0.03, 0.03);
+  const captionBiasY = isPortrait ? 0.045 : 0.025;
+  return {
+    x: clamp(nowPath.x + leadX, 0.12, 0.88),
+    y: clamp(nowPath.y + leadY + captionBiasY, 0.16, 0.82),
+  };
+}
+
+/**
+ * Computes a studio-grade, edge-clamped world camera transform:
+ * 1. If `scene.track_asset_id` matches a placement, smoothly locks onto the moving asset
+ *    with optical zoom-in/out envelope, velocity look-ahead, and caption-safe framing.
+ * 2. Otherwise evaluates `camera_keyframes` with optical log-zoom & edge clamping.
+ * 3. Otherwise falls back cleanly to legacy `scene.camera` framing.
  */
 export function computeKeyframedCameraTransform(
-  scene: Pick<SceneItem, 'camera' | 'camera_keyframes'>,
+  scene: Pick<SceneItem, 'camera' | 'camera_keyframes'> &
+    Partial<Pick<SceneItem, 'track_asset_id' | 'camera_zoom' | 'placements'>>,
   localTime: number,
   duration: number,
   width: number,
   height: number,
 ): UnifiedCameraTransform {
+  const dur = Math.max(0.5, duration || 5.0);
+  const isPortrait = height >= width;
+
+  // Priority 1: Explicit studio asset tracking
+  if (scene.track_asset_id && Array.isArray(scene.placements)) {
+    const tracked = scene.placements.find((p) => p.asset_id === scene.track_asset_id);
+    if (tracked) {
+      const targetZoom = clamp(scene.camera_zoom ?? 1.42, 1.05, 2.8);
+      const progress = clamp(localTime / dur, 0, 1);
+      // Smooth establish -> track zoomed -> settle wide envelope
+      const easeIn = easeInOutCubic(clamp(progress / 0.22, 0, 1));
+      const easeOut = easeInOutCubic(clamp((1 - progress) / 0.22, 0, 1));
+      const blend = Math.min(easeIn, easeOut);
+      const scale = opticalZoomLerp(1.0, targetZoom, blend);
+      const focal = getTrackedAssetFocalPoint(tracked, localTime, dur, isPortrait);
+      const blendedX = 0.5 + (focal.x - 0.5) * blend;
+      const blendedY = 0.5 + (focal.y - 0.5) * blend;
+      const rawTx = (0.5 - blendedX) * width * scale;
+      const rawTy = (0.5 - blendedY) * height * scale;
+      const clamped = clampCameraTranslation(rawTx, rawTy, scale, width, height);
+      return {
+        scale,
+        translateX: clamped.translateX,
+        translateY: clamped.translateY,
+        focalX: blendedX,
+        focalY: blendedY,
+        hasKeyframes: true,
+        isTracking: true,
+      };
+    }
+  }
+
+  // Priority 2: Keyframed optical camera moves with strict edge clamping
   if (scene.camera_keyframes && scene.camera_keyframes.length > 0) {
     const kf = interpolateCameraKeyframes(scene.camera_keyframes, localTime);
-    const scale = kf.zoom;
-    const translateX = (0.5 - kf.x) * width * scale;
-    const translateY = (0.5 - kf.y) * height * scale;
+    const scale = Math.max(1.0, kf.zoom);
+    const rawTx = (0.5 - kf.x) * width * scale;
+    const rawTy = (0.5 - kf.y) * height * scale;
+    const clamped = clampCameraTranslation(rawTx, rawTy, scale, width, height);
     return {
       scale,
-      translateX,
-      translateY,
+      translateX: clamped.translateX,
+      translateY: clamped.translateY,
       focalX: kf.x,
       focalY: kf.y,
       hasKeyframes: true,
+      isTracking: false,
     };
   }
-  const progress = clamp(localTime / Math.max(0.5, duration), 0, 1);
+
+  // Priority 3: Legacy enum camera framing (also clamped safely)
+  const progress = clamp(localTime / dur, 0, 1);
   const legacy = computeCameraTransform(scene.camera, progress, width, height);
+  const clamped = clampCameraTranslation(legacy.translateX, legacy.translateY, legacy.scale, width, height);
   return {
-    ...legacy,
+    scale: legacy.scale,
+    translateX: clamped.translateX,
+    translateY: clamped.translateY,
     focalX: 0.5,
     focalY: 0.5,
     hasKeyframes: false,
+    isTracking: false,
   };
 }
 
@@ -1295,6 +1532,51 @@ export function computePlacementTransform(
       rotationRad = Math.sin(stride) * 0.045 + (path.isMoving ? path.dirX * 0.04 : 0);
       break;
     }
+    case 'cheer': {
+      alpha = easeOutCubic(localTime / 0.25);
+      const bounce = Math.abs(Math.sin(localTime * 8.2));
+      offsetY = -bounce * 20;
+      animScaleY = 1 + bounce * 0.055;
+      animScaleX = 1 - bounce * 0.025;
+      rotationRad = Math.sin(localTime * 5.2) * 0.045;
+      break;
+    }
+    case 'wave': {
+      alpha = enter;
+      offsetY = Math.sin(localTime * 3.0) * 4;
+      rotationRad = Math.sin(localTime * 3.2) * 0.025;
+      break;
+    }
+    case 'explain': {
+      alpha = enter;
+      offsetY = Math.sin(localTime * 3.8) * 4.5;
+      rotationRad = Math.sin(localTime * 2.1) * 0.022;
+      break;
+    }
+    case 'nod': {
+      alpha = enter;
+      offsetY = Math.max(0, Math.sin(localTime * 6.0)) * 5;
+      animScaleY = 1 - Math.max(0, Math.sin(localTime * 6.0)) * 0.02;
+      break;
+    }
+    case 'work_type': {
+      alpha = enter;
+      offsetY = Math.sin(localTime * 11) * 2.2;
+      rotationRad = Math.sin(localTime * 4) * 0.015;
+      break;
+    }
+    case 'spin_gear': {
+      alpha = enter;
+      rotationRad = localTime * 1.9;
+      break;
+    }
+    case 'build_rise': {
+      const rise = easeOutCubic(localTime / 0.9);
+      alpha = rise;
+      offsetY = (1 - rise) * 85;
+      animScaleY = 0.2 + 0.8 * rise;
+      break;
+    }
     case 'point_inspect': {
       alpha = enter;
       rotationRad = Math.sin(localTime * 1.9) * 0.035;
@@ -1385,6 +1667,274 @@ export function computePlacementTransform(
     isMoving: path.isMoving,
     dirX: path.dirX,
     progress,
+  };
+}
+
+export interface ActiveScriptPerformance {
+  action: AnimationType;
+  expression: CharacterExpression;
+  blinkOpen: number; // 0 = closed blink, 1 = wide open
+  gazeX: number; // -1..1 horizontal eye gaze
+  gazeY: number; // -1..1 vertical eye gaze
+  mouthState: MouthState;
+  lookTargetId?: string;
+}
+
+/**
+ * Resolves each asset's independent script-driven performance at localTime:
+ * active action cue, facial expression, asynchronous eye blink, gaze tracking toward
+ * `look_at` / `target_asset_id` / nearest active peer, and lip-sync mouth openness.
+ */
+export function resolveActiveScriptPerformance(
+  p: Placement,
+  placementIndex: number,
+  scene: Pick<SceneItem, 'narration' | 'placements' | 'auto_direct'>,
+  localTime: number,
+  duration: number,
+): ActiveScriptPerformance {
+  const dur = Math.max(0.5, duration || 5.0);
+  const progress = clamp(localTime / dur, 0, 1);
+
+  let action: AnimationType = p.animation;
+  let expression: CharacterExpression = p.expression || 'neutral';
+  let lookTargetId: string | undefined = p.look_at || p.target_asset_id;
+
+  // 1. Explicit per-asset action_cues timeline
+  if (p.action_cues && p.action_cues.length > 0) {
+    const matched = [...p.action_cues]
+      .sort((a, b) => a.start_pct - b.start_pct)
+      .find((c) => progress >= c.start_pct && (c.end_pct === undefined || progress <= c.end_pct));
+    const fallbackCue = [...p.action_cues]
+      .sort((a, b) => a.start_pct - b.start_pct)
+      .filter((c) => progress >= c.start_pct)
+      .pop();
+    const cue = matched || fallbackCue;
+    if (cue) {
+      action = cue.action;
+      if (cue.expression) expression = cue.expression;
+      if (cue.target_asset_id) lookTargetId = cue.target_asset_id;
+    }
+  } else if (scene.auto_direct !== false) {
+    // 2. Smart script narration inference when no explicit cue overrides this asset
+    const cat = classifyAssetCategory(p.asset_id, p.label);
+    if (cat === 'person' && !p.expression) {
+      const narr = String(scene.narration || '').toLowerCase();
+      if (action === 'cheer' || /(cheer|celebrat|victory|success|seamlessly|breakthrough|ජය|සතුට)/.test(narr)) {
+        expression = 'excited';
+      } else if (action === 'wave' || /(hello|welcome|greet|ආයුබෝවන්)/.test(narr)) {
+        expression = 'happy';
+      } else if (action === 'explain' || /(how|why|explain|show|transfer|පැහැදිලි)/.test(narr)) {
+        expression = 'talking';
+      } else if (action === 'point_inspect' || /(inspect|verify|check|measure|lock|පරීක්ෂා)/.test(narr)) {
+        expression = 'focused';
+      } else {
+        expression = 'neutral';
+      }
+    }
+  }
+
+  // Automatic expression pairing for explicit action overrides
+  if (!p.expression && expression === 'neutral') {
+    if (action === 'cheer') expression = 'excited';
+    else if (action === 'wave') expression = 'happy';
+    else if (action === 'explain') expression = 'talking';
+    else if (action === 'point_inspect') expression = 'focused';
+  }
+
+  // 3. Asynchronous eye blinking (unique phase per actor so crowds never blink in unison)
+  const blinkPeriod = 3.1 + (placementIndex % 4) * 0.57;
+  const blinkPhase = (localTime + placementIndex * 1.13) % blinkPeriod;
+  let blinkOpen = 1;
+  if (blinkPhase > blinkPeriod - 0.14) {
+    const bp = (blinkPhase - (blinkPeriod - 0.14)) / 0.14;
+    blinkOpen = Math.abs(Math.cos(bp * Math.PI));
+  }
+
+  // 4. Eye gaze tracking toward look_at target or nearest active peer asset
+  let gazeX = 0;
+  let gazeY = 0;
+  const selfPos = getPlacementPathCoords(p, progress);
+  const peers = (scene.placements || []).filter(
+    (other) => other !== p && other.asset_id && other.asset_id !== p.asset_id,
+  );
+  const target =
+    (lookTargetId ? peers.find((other) => other.asset_id === lookTargetId) : undefined) ||
+    (peers.length > 0 ? peers[0] : undefined);
+  if (target) {
+    const tp = getPlacementPathCoords(target, progress);
+    gazeX = clamp((tp.x - selfPos.x) * 2.2, -1, 1);
+    gazeY = clamp((tp.y - selfPos.y) * 2.0, -1, 1);
+  } else {
+    gazeX = Math.sin(localTime * 0.9 + placementIndex * 1.7) * 0.35;
+  }
+
+  // 5. Lip-sync / expressive mouth state
+  let mouthState: MouthState = p.mouth_state || 'closed';
+  if (!p.mouth_state) {
+    if (action === 'cheer' || expression === 'excited') {
+      mouthState = Math.sin(localTime * 8) > -0.2 ? 'wide' : 'open';
+    } else if (action === 'explain' || expression === 'talking' || expression === 'happy') {
+      const words = splitCaptionWords(scene.narration || '');
+      if (words.length > 0) {
+        const wave = Math.abs(Math.sin(localTime * 11.5 + placementIndex * 0.8));
+        mouthState = wave > 0.72 ? 'open' : wave > 0.36 ? 'small' : 'closed';
+      } else {
+        mouthState = 'small';
+      }
+    }
+  }
+
+  return {
+    action,
+    expression,
+    blinkOpen,
+    gazeX,
+    gazeY,
+    mouthState,
+    lookTargetId: target?.asset_id,
+  };
+}
+
+export interface ActiveBackgroundState {
+  currentTheme: ResolvedBackgroundTheme;
+  currentImageUrl?: string;
+  prevTheme?: ResolvedBackgroundTheme;
+  prevImageUrl?: string;
+  blend: number; // 0..1 transition progress when switching mid-scene
+  transition: 'crossfade' | 'wipe' | 'zoom';
+}
+
+/**
+ * Resolves the active background (and optional mid-scene transition state) driven by
+ * `scene.background_cues` or `scene.background_theme` + `scene.background_image_url`.
+ */
+export function resolveActiveBackgroundCue(
+  scene: SceneItem,
+  localTime: number,
+  duration: number,
+  styleId: StyleId = 'clean_vector',
+): ActiveBackgroundState {
+  const baseTheme = resolveBackgroundTheme(scene, styleId);
+  const cues = scene.background_cues;
+  if (!cues || cues.length === 0) {
+    return {
+      currentTheme: baseTheme,
+      currentImageUrl: scene.background_image_url,
+      blend: 1,
+      transition: 'crossfade',
+    };
+  }
+
+  const dur = Math.max(0.5, duration || 5.0);
+  const progress = clamp(localTime / dur, 0, 1);
+  const sorted = [...cues].sort((a, b) => a.at_pct - b.at_pct);
+  const allCues: Array<{
+    at_pct: number;
+    theme: ResolvedBackgroundTheme;
+    image_url?: string;
+    transition: 'crossfade' | 'wipe' | 'zoom';
+  }> = [
+    ...(sorted[0].at_pct > 0.02
+      ? [
+          {
+            at_pct: 0,
+            theme: baseTheme,
+            image_url: scene.background_image_url,
+            transition: 'crossfade' as const,
+          },
+        ]
+      : []),
+    ...sorted.map((c) => ({
+      at_pct: clamp(c.at_pct, 0, 1),
+      theme: resolveBackgroundTheme({ ...scene, background_theme: c.theme }, styleId),
+      image_url: c.image_url || scene.background_image_url,
+      transition: c.transition || 'crossfade',
+    })),
+  ];
+
+  let activeIdx = 0;
+  for (let i = 0; i < allCues.length; i++) {
+    if (progress >= allCues[i].at_pct) activeIdx = i;
+  }
+  const active = allCues[activeIdx];
+  const prev = activeIdx > 0 ? allCues[activeIdx - 1] : undefined;
+  const elapsedSinceCue = (progress - active.at_pct) * dur;
+  const blend = prev ? easeInOutCubic(clamp(elapsedSinceCue / 0.65, 0, 1)) : 1;
+
+  return {
+    currentTheme: active.theme,
+    currentImageUrl: active.image_url,
+    prevTheme: blend < 0.999 ? prev?.theme : undefined,
+    prevImageUrl: blend < 0.999 ? prev?.image_url : undefined,
+    blend,
+    transition: active.transition,
+  };
+}
+
+/**
+ * Automatically directs a scene's placements and camera tracking directly from its narration
+ * so users get instant independent acting (cheers, waves, explains, eye tracking) & smooth camera follow.
+ */
+export function autoDirectSceneFromScript(scene: SceneItem): SceneItem {
+  const narr = String(scene.narration || '').toLowerCase();
+  const placements = (scene.placements || []).map((p, idx) => {
+    const cat = classifyAssetCategory(p.asset_id, p.label);
+    const peer = (scene.placements || []).find((other, oi) => oi !== idx && other.asset_id);
+    if (cat === 'person') {
+      const hasMotion =
+        (p.from_x !== undefined && p.to_x !== undefined && Math.abs(p.to_x - p.from_x) > 0.02) ||
+        (p.from_y !== undefined && p.to_y !== undefined && Math.abs(p.to_y - p.from_y) > 0.02);
+      const isCelebrate = /(cheer|celebrat|victory|success|seamlessly|breakthrough|win|ජය|සතුට|ප්‍රීති)/.test(narr);
+      const isExplain = /(how|why|explain|show|transfer|align|coordinates|learn|discover|පැහැදිලි|පෙන්ව)/.test(narr);
+      const isInspect = /(inspect|verify|check|measure|drift|angle|scan|පරීක්ෂා|මිනුම්)/.test(narr);
+      const finalAction: AnimationType = isCelebrate
+        ? 'cheer'
+        : isExplain
+          ? 'explain'
+          : isInspect
+            ? 'point_inspect'
+            : 'wave';
+      const finalExpr: CharacterExpression = isCelebrate
+        ? 'excited'
+        : isExplain
+          ? 'talking'
+          : isInspect
+            ? 'focused'
+            : 'happy';
+      return {
+        ...p,
+        animation: (hasMotion ? 'walk' : finalAction) as AnimationType,
+        expression: finalExpr,
+        look_at: peer?.asset_id,
+        depth_3d: p.depth_3d ?? 0.85,
+        action_cues: hasMotion
+          ? [
+              { start_pct: 0, end_pct: 0.42, action: 'walk' as AnimationType, expression: 'focused' as CharacterExpression, target_asset_id: peer?.asset_id },
+              { start_pct: 0.42, end_pct: 1.0, action: finalAction, expression: finalExpr, target_asset_id: peer?.asset_id },
+            ]
+          : [
+              { start_pct: 0, end_pct: 1.0, action: finalAction, expression: finalExpr, target_asset_id: peer?.asset_id },
+            ],
+      };
+    }
+    return {
+      ...p,
+      animation: resolveCharacterAnimation(p.animation, p.asset_id, p.label, scene.narration),
+      depth_3d: p.depth_3d ?? 0.8,
+    };
+  });
+
+  const heroPerson = placements.find((p) => classifyAssetCategory(p.asset_id, p.label) === 'person');
+  const heroMachine = placements.find((p) => classifyAssetCategory(p.asset_id, p.label) === 'machine');
+  const trackId = heroPerson?.asset_id || heroMachine?.asset_id || placements[0]?.asset_id;
+
+  return {
+    ...scene,
+    placements,
+    auto_direct: true,
+    enable_3d_depth: true,
+    track_asset_id: trackId,
+    camera_zoom: trackId ? 1.32 : undefined,
   };
 }
 
@@ -1490,37 +2040,36 @@ Return ONLY valid JSON (no markdown fences, no commentary) matching this exact s
 
 ${languageRule}
 
-STRICT MOTION-GRAPHICS & DIAGRAM CRAFT RULES:
-1. UNIFIED DARK-STROKE SVG GRAMMAR: Every foreground SVG asset in "assets" MUST use rounded dark outlines: stroke="#1E2024" stroke-width="4" stroke-linejoin="round" stroke-linecap="round", clean muted flat fills, and multi-part silhouettes (hardhats + reflective vest stripes, tripod legs + scope + lens, rock strata lines). Never emit unstroked geometric blobs.
-2. PACING RULE (NO DEAD FRAMES > 2.5s): Every beat MUST trigger at least one visual change at least every 2.5 seconds (a camera_keyframes move, an enter_at placement/callout reveal, a DiagramOverlay draw, or a hud_card update).
-3. CAMERA RHYTHM RULE: Any scene longer than 3 seconds MUST include "camera_keyframes": establish wide (zoom: 1.0) → smoothly zoom & pan to active subject (zoom: 1.5–2.2) → pull back (zoom: 1.0).
-4. STRICT TOPIC-MATCHED BACKGROUND RULE:
-   - Explicitly set "background_theme" on EVERY scene (NEVER leave it "auto").
-   - Do NOT use "mountain_sky" unless the narration is literally about mountains, peaks, or digging through a mountain!
-   - Pick the preset matching each beat's real world: "ocean_horizon" (sea/ships/voyages/climate), "space_orbit" (satellites/planets/GPS/physics), "night_sky" (night/moon/astronomy/mystery), "city_skyline" (urban/economy/transport/society), "interior_room" (labs/offices/classrooms/historical interiors), "daylight_outdoor" (general sunny outdoor scenes/hills/roads/villages), "tunnel_rock" (underground/mining/tunnels/geology), "graph_paper" (numbers/angles/timelines/math/errors/data), "minimal_white" (maps/globes/compasses/schematics), "comparison_backdrop" (A vs B splits), or "clean_studio" (neutral explainer).
-   - For unique niche settings not covered by presets (royal court, desert, jungle, ancient port, hospital, factory, circuit board, pirate deck, DNA helix), provide a clean, calm, wide flat-vector SVG in "custom_background_svg" using muted low-contrast colors so foreground dark-outlined assets pop cleanly.
-   - Never repeat the exact same "background_theme" for more than 2 consecutive scenes; switch to "graph_paper" or "minimal_white" whenever showing numbers, angles, timelines, maps, or error comparisons.
-5. CLEAN CANVAS RULE: Set "show_heading_overlay": false on "story_beat" scenes and leave "heading" empty unless essential. Communicate concepts visually with 1–2 concise label callout pills (1–3 words) positioned via "anchor_offset" and "pill_offset" so they never collide or cover subjects.
-6. PROGRESSIVE VISUAL EXPLANATION: Use "overlays" (dashed_beam, dimension_bar, progress_mask, angle_arc, target_reticle, status_check, status_error) with staggered "enter_at" times synced directly to narration beats. Use "transition_target" on "zoom_through" portal cuts.
-7. MICRO-SFX DISCIPLINE: Assign subtle contextual "sfx" cues ("pop", "whoosh", "tick", "chime", "hit") to key placements, camera zooms, and overlay reveals.
-8. NARRATIVE ARC & CONTINUITY: Build an organic visual story arc tailored to this topic and reuse asset keys across consecutive scenes so characters and tools persist through the explanation.
+STRICT MOTION-GRAPHICS & 2.5D DIAGRAM CRAFT RULES:
+1. 2.5D VOLUMETRIC SVG GRAMMAR: Every foreground SVG asset in "assets" SHOULD include <defs> linearGradient/radialGradient shading, subtle white specular highlights, grounded ellipse shadows, and rounded dark outlines: stroke="#1E2024" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round". Never emit flat unstroked geometric blobs.
+2. INDEPENDENT SCRIPT-DRIVEN ACTING: Give every asset its own independent behavior synced to the narration using "action_cues" (array of { start_pct, end_pct, action, expression, target_asset_id }), "expression" ("neutral"|"happy"|"excited"|"focused"|"surprised"|"talking"|"worried"), and "look_at" (target asset_id so eyes & head track the subject).
+   - People can use: "walk", "cheer" (hands raised + celebrate), "wave", "explain" (animated talking gestures), "point_inspect", "nod", "work_type", or "stand_idle".
+3. DYNAMIC BACKGROUNDS & IMAGES: Set "background_theme" on EVERY scene (NEVER leave it "auto"). When narration pivots between concepts mid-scene, add "background_cues": [{ "at_pct": 0.5, "theme": "graph_paper", "transition": "crossfade" }] so the background transforms behind the acting assets! Do NOT use "mountain_sky" unless the narration is literally about mountains, peaks, or digging through a mountain!
+   - Presets: "ocean_horizon", "space_orbit", "night_sky", "city_skyline", "interior_room", "daylight_outdoor", "tunnel_rock", "graph_paper", "minimal_white", "comparison_backdrop", "clean_studio".
+   - For niche settings not covered by presets, provide a calm flat-vector SVG in "custom_background_svg".
+4. STUDIO CAMERA TRACKING: When following a hero moving asset or explaining a detail closely, set "track_asset_id" (asset_id) and "camera_zoom" (1.25–1.75) OR provide optical "camera_keyframes" (wide 1.0 → zoom 1.45 → wide 1.0). Never let focal points clip subjects behind bottom captions.
+5. PACING RULE (NO DEAD FRAMES > 2.5s): Every beat MUST trigger at least one visual change at least every 2.5 seconds (a camera move, action_cue change, background_cue switch, placement/callout reveal, overlay draw, or hud_card update).
+6. CLEAN CANVAS RULE: Set "show_heading_overlay": false on "story_beat" scenes and leave "heading" empty unless essential. Communicate concepts visually with 1–2 concise label callout pills (1–3 words).
+7. PROGRESSIVE VISUAL EXPLANATION: Use "overlays" (dashed_beam, dimension_bar, progress_mask, angle_arc, target_reticle, status_check, status_error) with staggered "enter_at" times synced directly to narration beats.
+8. MICRO-SFX DISCIPLINE: Assign subtle contextual "sfx" cues ("pop", "whoosh", "tick", "chime", "hit") to key placements, camera zooms, and overlay reveals.
+9. NARRATIVE ARC & CONTINUITY: Reuse asset keys across consecutive scenes so characters and tools persist with consistent 2.5D style.
 
 STRICT DURATION & PACING RULES:
-9. Target total runtime is EXACTLY ${pacing.targetDurationSec} seconds.
-10. Generate between ${pacing.minScenes} and ${pacing.maxScenes} visual story beats (recommended: ${pacing.recommendedScenes} beats, averaging ~${pacing.avgSceneSec}s each).
-11. Total spoken narration across all scenes MUST be approximately ${pacing.totalWords} words so it reads comfortably in ${pacing.targetDurationSec} seconds.
-12. The EXACT mathematical sum of scenes[].duration_sec MUST equal ${pacing.targetDurationSec} seconds (within ±1.0s).
+10. Target total runtime is EXACTLY ${pacing.targetDurationSec} seconds.
+11. Generate between ${pacing.minScenes} and ${pacing.maxScenes} visual story beats (recommended: ${pacing.recommendedScenes} beats, averaging ~${pacing.avgSceneSec}s each).
+12. Total spoken narration across all scenes MUST be approximately ${pacing.totalWords} words so it reads comfortably in ${pacing.targetDurationSec} seconds.
+13. The EXACT mathematical sum of scenes[].duration_sec MUST equal ${pacing.targetDurationSec} seconds (within ±1.0s).
 
 CHARACTER-MATCHED PATH MOTION RULES:
-13. Explicitly pick "action", "from_x", "from_y", "to_x", and "to_y" matching what the asset physically does:
-    - People (engineer, worker, surveyor): "walk", "point_inspect", or "stand_idle" — NEVER spinning or flying.
-    - Machines & Tools (TBM, drill, excavator): "drill_bore" (advancing toward target face) or "operate_steady".
-    - Optical / Signal Devices (Total Station, Prism, Satellite): "laser_sweep" (include "target_asset_id"), "pulse_ping", or "orbit_float".
-    - Static Structures (mountain, building, tunnel wall, portal): anchored with identical from_x/to_x and from_y/to_y using "static", "fade_in", or "zoom_in".
-14. Keep placements inside safe margins (x between 0.16 and 0.84, y between 0.30 and 0.68 so kinetic captions at bottom remain completely clear).`;
+14. Explicitly pick "action", "from_x", "from_y", "to_x", and "to_y" matching what the asset physically does:
+    - People: "walk", "cheer", "wave", "explain", "point_inspect", "nod", "work_type", or "stand_idle" — NEVER spinning or flying.
+    - Machines & Tools: "drill_bore", "spin_gear", or "operate_steady".
+    - Optical / Signal Devices: "laser_sweep" (include "target_asset_id"), "pulse_ping", or "orbit_float".
+    - Static Structures: "static", "build_rise", "fade_in", or "zoom_in".
+15. Keep placements inside safe margins (x between 0.16 and 0.84, y between 0.30 and 0.68 so kinetic captions at bottom remain completely clear).`;
 
   const langLabel = targetLanguage === 'si' ? ' in Sinhala (සිංහල)' : ' in English';
-  const userPrompt = `Create a ${pacing.targetDurationSec}-second vertical 9:16 motion-graphics diagram explainer${langLabel} about: "${topic}". Use ${pacing.minScenes}–${pacing.maxScenes} varied story_beat scenes (~${pacing.totalWords} total spoken words) whose duration_sec values sum to ${pacing.targetDurationSec} seconds.`;
+  const userPrompt = `Create a ${pacing.targetDurationSec}-second 2.5D animated motion-graphics diagram explainer${langLabel} about: "${topic}". Use ${pacing.minScenes}–${pacing.maxScenes} varied story_beat scenes (~${pacing.totalWords} total spoken words) whose duration_sec values sum to ${pacing.targetDurationSec} seconds.`;
   return { systemPrompt, userPrompt };
 }
 

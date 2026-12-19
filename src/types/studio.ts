@@ -91,14 +91,45 @@ export interface DiagramOverlay {
 
 export type CaptionStyleMode = 'boxed' | 'kinetic_minimal';
 
+export type CharacterExpression =
+  | 'neutral'
+  | 'happy'
+  | 'excited'
+  | 'focused'
+  | 'surprised'
+  | 'talking'
+  | 'worried';
+
+export interface AssetActionCue {
+  start_pct: number; // 0..1 fraction of scene duration
+  end_pct?: number; // 0..1 optional end fraction
+  action: AnimationType;
+  expression?: CharacterExpression;
+  target_asset_id?: string;
+  label?: string;
+}
+
+export interface BackgroundCue {
+  at_pct: number; // 0..1 fraction of scene duration
+  theme: BackgroundTheme;
+  image_url?: string;
+  transition?: 'crossfade' | 'wipe' | 'zoom';
+}
+
 export type AnimationType =
   // People
   | 'walk'
   | 'point_inspect'
   | 'stand_idle'
+  | 'cheer'
+  | 'wave'
+  | 'explain'
+  | 'nod'
+  | 'work_type'
   // Machines & tools
   | 'drill_bore'
   | 'operate_steady'
+  | 'spin_gear'
   // Optical / signal devices
   | 'laser_sweep'
   | 'pulse_ping'
@@ -107,6 +138,7 @@ export type AnimationType =
   | 'static'
   | 'fade_in'
   | 'zoom_in'
+  | 'build_rise'
   // Legacy / general
   | 'slide_left'
   | 'slide_right'
@@ -179,6 +211,11 @@ export interface Placement {
   callout_sfx?: SfxOneShotType;
   layer?: PlacementLayer;
   ambient?: PlacementAmbient;
+  expression?: CharacterExpression;
+  look_at?: string;
+  action_cues?: AssetActionCue[];
+  depth_3d?: number; // 0..1 volumetric shadow/rim lighting intensity
+  realism_mode?: 'auto' | 'stylized_3d' | 'flat';
 }
 
 export interface TimelineStep {
@@ -266,6 +303,12 @@ export interface SceneItem {
   show_heading_overlay?: boolean;
   background_theme?: BackgroundTheme;
   custom_background_svg?: string;
+  background_image_url?: string;
+  background_cues?: BackgroundCue[];
+  track_asset_id?: string;
+  camera_zoom?: number;
+  auto_direct?: boolean;
+  enable_3d_depth?: boolean;
   palette_mood?: PaletteMood;
   weather?: WeatherType;
   hud_card?: HudCard;

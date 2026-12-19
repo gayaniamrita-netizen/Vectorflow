@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  autoDirectSceneFromScript,
   buildElevenLabsTtsPayload,
   buildFullScriptText,
   buildStrictAIPrompt,
   chunkKineticCaptionPhrases,
   clamp,
+  clampCameraTranslation,
   classifyAssetCategory,
   collectSceneSfxEvents,
   computeCameraTransform,
@@ -21,18 +23,23 @@ import {
   fitScenesToTargetDuration,
   formatTime,
   getEffectiveFontFamily,
+  getLayerParallaxFactor,
   getPlacementPathCoords,
   getSceneAtTime,
   getSceneStartTime,
   getTotalDuration,
   interpolateCameraKeyframes,
+  isSafeImageUrl,
   matchScenesToAudioDuration,
   normalizeBackdropSvgMarkup,
   normalizeProject,
   normalizeSvgMarkup,
+  opticalZoomLerp,
   parseElevenLabsVoicesList,
   parseGeminiModelsList,
   pcm16ToWavBytes,
+  resolveActiveBackgroundCue,
+  resolveActiveScriptPerformance,
   resolveBackgroundTheme,
   resolveCharacterAnimation,
   sanitizeSvgContent,
@@ -622,7 +629,7 @@ test('interpolateCameraKeyframes and computeKeyframedCameraTransform sort, clamp
   const mid = interpolateCameraKeyframes(kfs, 2);
   assert.ok(Math.abs(mid.x - 0.5) < 0.001);
   assert.ok(Math.abs(mid.y - 0.5) < 0.001);
-  assert.ok(Math.abs(mid.zoom - 1.5) < 0.001);
+  assert.ok(Math.abs(mid.zoom - Math.SQRT2) < 0.001);
 
   const cam = computeKeyframedCameraTransform(
     { camera: 'wide', camera_keyframes: kfs },
@@ -775,4 +782,153 @@ test('buildElevenLabsTtsPayload sets model fallback and clamps speed to 0.7..1.2
   const fast = buildElevenLabsTtsPayload('Test', 'eleven_flash_v2_5', 1.8);
   assert.equal(fast.model_id, 'eleven_flash_v2_5');
   assert.equal(fast.voice_settings.speed, 1.2);
+});
+
+test('resolveCharacterAnimation infers cheer, wave, explain, and spin_gear from EN/SI narration', () => {
+  assert.equal(resolveCharacterAnimation(undefined, 'site_engineer', '', 'The crew celebrates victory and cheers!'), 'cheer');
+  assert.equal(resolveCharacterAnimation(undefined, 'site_engineer', '', 'ආයුබෝවන් ඔබ සැමට'), 'wave');
+  assert.equal(resolveCharacterAnimation(undefined, 'site_engineer', '', 'Let us explain how lasers transfer coordinates.'), 'explain');
+  assert.equal(resolveCharacterAnimation('cheer', 'site_engineer', '', 'Neutral text'), 'cheer');
+  assert.equal(resolveCharacterAnimation(undefined, 'power_turbine', 'Turbine', 'The turbine spins rapidly.'), 'spin_gear');
+});
+
+test('opticalZoomLerp and clampCameraTranslation enforce cinematic edge-safe camera framing', () => {
+  const mid = opticalZoomLerp(1.0, 4.0, 0.5);
+  assert.ok(Math.abs(mid - 2.0) < 0.001);
+
+  const clamped = clampCameraTranslation(900, -900, 1.4, 1080, 1920);
+  assert.ok(Math.abs(clamped.translateX - 216) < 0.01);
+  assert.ok(Math.abs(clamped.translateY - -384) < 0.01);
+
+  assert.ok(getLayerParallaxFactor('background') < getLayerParallaxFactor('midground'));
+  assert.ok(getLayerParallaxFactor('foreground') > getLayerParallaxFactor('midground'));
+});
+
+test('computeKeyframedCameraTransform tracks moving assets smoothly without exposing edges', () => {
+  const scene = {
+    camera: 'wide' as const,
+    track_asset_id: 'site_engineer',
+    camera_zoom: 1.5,
+    placements: [
+      {
+        asset_id: 'site_engineer',
+        x: 0.25,
+        y: 0.6,
+        from_x: 0.2,
+        from_y: 0.6,
+        to_x: 0.8,
+        to_y: 0.6,
+        scale: 1,
+        animation: 'walk' as const,
+        label: '',
+      },
+    ],
+  };
+  const camStart = computeKeyframedCameraTransform(scene, 0, 5, 1080, 1920);
+  const camMid = computeKeyframedCameraTransform(scene, 2.5, 5, 1080, 1920);
+  assert.equal(camMid.isTracking, true);
+  assert.ok(camStart.scale < camMid.scale);
+  assert.ok(camMid.scale > 1.4);
+  const maxX = (1080 * (camMid.scale - 1)) / 2;
+  assert.ok(Math.abs(camMid.translateX) <= maxX + 0.01);
+});
+
+test('resolveActiveScriptPerformance switches independent action_cues, blinks, tracks eyes, and animates mouth', () => {
+  const scene = {
+    narration: 'First walk over, then cheer loudly for victory!',
+    auto_direct: true,
+    placements: [
+      {
+        asset_id: 'site_engineer',
+        x: 0.3,
+        y: 0.6,
+        scale: 1,
+        animation: 'walk' as const,
+        label: '',
+        look_at: 'gnss_satellite',
+        action_cues: [
+          { start_pct: 0, end_pct: 0.45, action: 'walk' as const, expression: 'focused' as const },
+          { start_pct: 0.45, end_pct: 1.0, action: 'cheer' as const, expression: 'excited' as const },
+        ],
+      },
+      {
+        asset_id: 'gnss_satellite',
+        x: 0.75,
+        y: 0.3,
+        scale: 1,
+        animation: 'orbit_float' as const,
+        label: '',
+      },
+    ],
+  };
+  const early = resolveActiveScriptPerformance(scene.placements[0], 0, scene, 0.8, 5);
+  const late = resolveActiveScriptPerformance(scene.placements[0], 0, scene, 3.8, 5);
+  assert.equal(early.action, 'walk');
+  assert.equal(early.expression, 'focused');
+  assert.equal(late.action, 'cheer');
+  assert.equal(late.expression, 'excited');
+  assert.ok(late.gazeX > 0.2);
+  assert.ok(late.gazeY < -0.2);
+  assert.ok(late.mouthState === 'open' || late.mouthState === 'wide');
+});
+
+test('resolveActiveBackgroundCue blends mid-scene background changes and autoDirectSceneFromScript configures cues', () => {
+  const baseScene = normalizeProject({
+    title: 'BG Cue Test',
+    assets: {},
+    scenes: [
+      {
+        id: 'bg_cue_1',
+        template: 'story_beat',
+        background_theme: 'mountain_sky',
+        background_image_url: 'javascript:alert(1)',
+        background_cues: [
+          { at_pct: 0.5, theme: 'graph_paper', transition: 'wipe' },
+        ],
+        narration: 'Celebrate our breakthrough success meeting together!',
+        duration_sec: 6,
+        placements: [
+          {
+            asset_id: 'site_engineer',
+            x: 0.3,
+            y: 0.6,
+            from_x: 0.2,
+            to_x: 0.4,
+            scale: 1,
+            animation: 'walk',
+            label: '',
+          },
+          {
+            asset_id: 'tunnel_portal',
+            x: 0.65,
+            y: 0.55,
+            scale: 1,
+            animation: 'static',
+            label: '',
+          },
+        ],
+      },
+    ],
+  }).scenes[0];
+
+  assert.equal(baseScene.background_image_url, undefined);
+  assert.equal(isSafeImageUrl('https://example.com/bg.jpg'), 'https://example.com/bg.jpg');
+  assert.equal(isSafeImageUrl('javascript:alert(1)'), undefined);
+
+  const before = resolveActiveBackgroundCue(baseScene, 1.0, 6, 'clean_vector');
+  const transition = resolveActiveBackgroundCue(baseScene, 3.2, 6, 'clean_vector');
+  const after = resolveActiveBackgroundCue(baseScene, 4.5, 6, 'clean_vector');
+  assert.equal(before.currentTheme, 'mountain_sky');
+  assert.equal(transition.currentTheme, 'graph_paper');
+  assert.equal(transition.prevTheme, 'mountain_sky');
+  assert.equal(transition.transition, 'wipe');
+  assert.ok(transition.blend > 0 && transition.blend < 1);
+  assert.equal(after.currentTheme, 'graph_paper');
+  assert.equal(after.blend, 1);
+
+  const directed = autoDirectSceneFromScript(baseScene);
+  assert.equal(directed.track_asset_id, 'site_engineer');
+  assert.equal(directed.placements[0].expression, 'excited');
+  assert.ok(directed.placements[0].action_cues && directed.placements[0].action_cues.length === 2);
+  assert.equal(directed.placements[0].action_cues![1].action, 'cheer');
 });

@@ -1,8 +1,10 @@
-import { Plus, Trash2, Volume2 } from 'lucide-react';
+import { ImagePlus, Plus, Sparkles, Trash2, Volume2, X } from 'lucide-react';
 import type {
   AnimationType,
+  BackgroundCue,
   BackgroundTheme,
   CameraFraming,
+  CharacterExpression,
   HudCardType,
   PaletteMood,
   Placement,
@@ -22,7 +24,17 @@ import {
 } from '../utils/defaults';
 import { PUPPETCAST_BEDS, PUPPETCAST_SHOTS } from '../utils/skills';
 import { playSfxOneShot } from '../utils/sfxSynth';
-import { resolveBackgroundTheme } from '../utils/studioLogic';
+import { autoDirectSceneFromScript, resolveBackgroundTheme } from '../utils/studioLogic';
+
+const EXPRESSION_OPTIONS: ReadonlyArray<{ value: CharacterExpression; label: string }> = [
+  { value: 'neutral', label: 'Neutral' },
+  { value: 'happy', label: 'Happy / Smile' },
+  { value: 'excited', label: 'Excited / Cheer' },
+  { value: 'talking', label: 'Talking / Explain' },
+  { value: 'focused', label: 'Focused / Inspect' },
+  { value: 'surprised', label: 'Surprised' },
+  { value: 'worried', label: 'Worried' },
+];
 
 const ANIMATION_GROUPS = [
   'People',
@@ -96,11 +108,56 @@ export function SceneInspectorPanel({
     onUpdateScene({ steps: scene.steps.filter((_, i) => i !== idx) });
   };
 
+  const handleBackgroundImageUpload = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onUpdateScene({ background_image_url: reader.result });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const addMidSceneBgCue = () => {
+    const existing = scene.background_cues || [];
+    const nextPct = existing.length === 0 ? 0.5 : Math.min(0.85, 0.5 + existing.length * 0.15);
+    const nextTheme: BackgroundTheme =
+      resolveBackgroundTheme(scene) === 'graph_paper' ? 'daylight_outdoor' : 'graph_paper';
+    const next: BackgroundCue[] = [
+      ...existing,
+      { at_pct: nextPct, theme: nextTheme, transition: 'crossfade' },
+    ];
+    onUpdateScene({ background_cues: next });
+  };
+
+  const updateBgCue = (idx: number, patch: Partial<BackgroundCue>) => {
+    const next = (scene.background_cues || []).map((c, i) => (i === idx ? { ...c, ...patch } : c));
+    onUpdateScene({ background_cues: next });
+  };
+
+  const removeBgCue = (idx: number) => {
+    const next = (scene.background_cues || []).filter((_, i) => i !== idx);
+    onUpdateScene({ background_cues: next.length > 0 ? next : undefined });
+  };
+
   return (
     <div className="p-4 space-y-5 text-sm">
-      <div className="flex items-center justify-between text-xs text-slate-400 border-b border-slate-800/80 pb-2.5">
+      <div className="flex items-center justify-between gap-2 text-xs text-slate-400 border-b border-slate-800/80 pb-2.5">
         <span>Scene {sceneIndex + 1} Properties</span>
-        <span className="font-mono tabular-nums">{Number(scene.duration_sec).toFixed(1)}s</span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-testid="auto-direct-scene-btn"
+            onClick={() => onUpdateScene(autoDirectSceneFromScript(scene))}
+            title="Auto-direct actions, expressions, eye tracking, and camera follow from narration"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-600/90 hover:bg-indigo-500 text-[11px] font-semibold text-white transition"
+          >
+            <Sparkles className="w-3 h-3" aria-hidden="true" />
+            <span>Direct from Script</span>
+          </button>
+          <span className="font-mono tabular-nums">{Number(scene.duration_sec).toFixed(1)}s</span>
+        </div>
       </div>
 
       <div className="grid grid-cols-3 gap-2.5">
@@ -195,33 +252,206 @@ export function SceneInspectorPanel({
         </div>
       )}
 
-      <div>
-        <div className="flex items-center justify-between gap-2 mb-1">
-          <label htmlFor="inspBgTheme" className="block text-xs font-medium text-slate-400">
-            Background Theme
-          </label>
-          {(!scene.background_theme || scene.background_theme === 'auto') && (
-            <span className="text-[11px] text-indigo-300">
-              Auto:{' '}
-              {BACKGROUND_THEMES.find((b) => b.value === resolveBackgroundTheme(scene))?.label ||
-                'Clean Studio'}
+      <div className="space-y-2.5">
+        <div>
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <label htmlFor="inspBgTheme" className="block text-xs font-medium text-slate-400">
+              Background Theme
+            </label>
+            {(!scene.background_theme || scene.background_theme === 'auto') && (
+              <span className="text-[11px] text-indigo-300">
+                Auto:{' '}
+                {BACKGROUND_THEMES.find((b) => b.value === resolveBackgroundTheme(scene))?.label ||
+                  'Clean Studio'}
+              </span>
+            )}
+          </div>
+          <select
+            id="inspBgTheme"
+            value={scene.background_theme || 'auto'}
+            onChange={(e) =>
+              onUpdateScene({ background_theme: e.target.value as BackgroundTheme })
+            }
+            className="w-full min-h-[40px] lg:min-h-0 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+          >
+            {BACKGROUND_THEMES.map((b) => (
+              <option key={b.value} value={b.value}>
+                {b.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Studio Camera Tracking & 2.5D Depth */}
+        <div className="rounded-xl bg-slate-950/60 border border-slate-800/90 p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-300/90">
+              Studio Camera Track &amp; 2.5D Depth
             </span>
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="toggle-3d-depth"
+                checked={scene.enable_3d_depth !== false}
+                onChange={(e) => onUpdateScene({ enable_3d_depth: e.target.checked })}
+                className="accent-indigo-500"
+              />
+              <span>2.5D Shading</span>
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label htmlFor="inspTrackAsset" className="block text-[11px] text-slate-400 mb-1">
+                Follow / Track Asset
+              </label>
+              <select
+                id="inspTrackAsset"
+                data-testid="track-asset-select"
+                value={scene.track_asset_id || ''}
+                onChange={(e) =>
+                  onUpdateScene({ track_asset_id: e.target.value || undefined })
+                }
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+              >
+                <option value="">Keyframes / Auto</option>
+                {scene.placements
+                  .filter((pl) => pl.asset_id)
+                  .map((pl, idx) => (
+                    <option key={`${pl.asset_id}-${idx}`} value={pl.asset_id}>
+                      {pl.asset_id}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="inspCamZoom" className="block text-[11px] text-slate-400 font-mono tabular-nums mb-1">
+                Track Zoom {(scene.camera_zoom ?? 1.42).toFixed(2)}×
+              </label>
+              <input
+                id="inspCamZoom"
+                type="range"
+                min={1.05}
+                max={2.4}
+                step={0.05}
+                disabled={!scene.track_asset_id}
+                value={scene.camera_zoom ?? 1.42}
+                onChange={(e) => onUpdateScene({ camera_zoom: Number(e.target.value) })}
+                className="w-full accent-sky-500 disabled:opacity-40"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Background Image & Dynamic Mid-Scene Background Cues */}
+        <div className="rounded-xl bg-slate-950/60 border border-slate-800/90 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300/90 whitespace-nowrap">
+              Background Image
+            </span>
+            <button
+              type="button"
+              onClick={addMidSceneBgCue}
+              data-testid="add-bg-cue-btn"
+              className="text-[10px] font-medium text-emerald-300 hover:text-emerald-200 transition whitespace-nowrap shrink-0"
+            >
+              + Switch Mid-Scene
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-200 cursor-pointer shrink-0 transition">
+              <ImagePlus className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+              <span>Upload Image</span>
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => handleBackgroundImageUpload(e.target.files?.[0])}
+              />
+            </label>
+            <input
+              type="text"
+              aria-label="Background image URL"
+              placeholder="Or paste image URL (https://...)"
+              value={
+                scene.background_image_url?.startsWith('data:')
+                  ? '[Uploaded image]'
+                  : scene.background_image_url || ''
+              }
+              onChange={(e) => {
+                const v = e.target.value.trim();
+                if (v === '[Uploaded image]') return;
+                onUpdateScene({ background_image_url: v || undefined });
+              }}
+              className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-emerald-500"
+            />
+            {scene.background_image_url && (
+              <button
+                type="button"
+                aria-label="Clear background image"
+                onClick={() => onUpdateScene({ background_image_url: undefined })}
+                className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-950/60 transition"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          {scene.background_cues && scene.background_cues.length > 0 && (
+            <div className="space-y-1.5 pt-1 border-t border-slate-800/70">
+              {scene.background_cues.map((bc, bi) => (
+                <div key={bi} className="grid grid-cols-[62px_1fr_80px_24px] gap-1.5 items-center">
+                  <input
+                    type="number"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    aria-label={`Background cue ${bi + 1} position`}
+                    value={bc.at_pct}
+                    onChange={(e) =>
+                      updateBgCue(bi, { at_pct: Math.max(0, Math.min(1, Number(e.target.value) || 0)) })
+                    }
+                    className="bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-[10px] font-mono text-white"
+                  />
+                  <select
+                    aria-label={`Background cue ${bi + 1} theme`}
+                    value={bc.theme}
+                    onChange={(e) =>
+                      updateBgCue(bi, { theme: e.target.value as BackgroundTheme })
+                    }
+                    className="bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-[10px] text-white"
+                  >
+                    {BACKGROUND_THEMES.filter((b) => b.value !== 'auto').map((b) => (
+                      <option key={b.value} value={b.value}>
+                        {b.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label={`Background cue ${bi + 1} transition`}
+                    value={bc.transition || 'crossfade'}
+                    onChange={(e) =>
+                      updateBgCue(bi, {
+                        transition: e.target.value as 'crossfade' | 'wipe' | 'zoom',
+                      })
+                    }
+                    className="bg-slate-900 border border-slate-700 rounded px-1 py-1 text-[10px] text-white"
+                  >
+                    <option value="crossfade">Fade</option>
+                    <option value="wipe">Wipe</option>
+                    <option value="zoom">Zoom</option>
+                  </select>
+                  <button
+                    type="button"
+                    aria-label={`Remove background cue ${bi + 1}`}
+                    onClick={() => removeBgCue(bi)}
+                    className="p-1 text-rose-400 hover:text-rose-300"
+                  >
+                    <Trash2 className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
           )}
         </div>
-        <select
-          id="inspBgTheme"
-          value={scene.background_theme || 'auto'}
-          onChange={(e) =>
-            onUpdateScene({ background_theme: e.target.value as BackgroundTheme })
-          }
-          className="w-full min-h-[40px] lg:min-h-0 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
-        >
-          {BACKGROUND_THEMES.map((b) => (
-            <option key={b.value} value={b.value}>
-              {b.label}
-            </option>
-          ))}
-        </select>
       </div>
 
       {/* Puppetcast Mood, Weather, HUD Card & Synthesized SFX */}
@@ -710,6 +940,59 @@ export function SceneInspectorPanel({
                           ))}
                         </optgroup>
                       ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label
+                      htmlFor={`pl-expr-${pi}`}
+                      className="block text-[11px] text-slate-400 mb-1"
+                    >
+                      Expression (eyes &amp; mouth)
+                    </label>
+                    <select
+                      id={`pl-expr-${pi}`}
+                      value={p.expression || 'neutral'}
+                      onChange={(e) =>
+                        updatePlacement(pi, {
+                          expression: e.target.value as CharacterExpression,
+                        })
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    >
+                      {EXPRESSION_OPTIONS.map((ex) => (
+                        <option key={ex.value} value={ex.value}>
+                          {ex.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor={`pl-look-${pi}`}
+                      className="block text-[11px] text-slate-400 mb-1"
+                    >
+                      Eyes Look At
+                    </label>
+                    <select
+                      id={`pl-look-${pi}`}
+                      value={p.look_at || ''}
+                      onChange={(e) =>
+                        updatePlacement(pi, { look_at: e.target.value || undefined })
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    >
+                      <option value="">Auto (nearest peer)</option>
+                      {scene.placements
+                        .map((other, oi) => ({ other, oi }))
+                        .filter(({ other, oi }) => oi !== pi && other.asset_id)
+                        .map(({ other, oi }) => (
+                          <option key={`look-${other.asset_id}-${oi}`} value={other.asset_id}>
+                            {other.asset_id}
+                          </option>
+                        ))}
                     </select>
                   </div>
                 </div>

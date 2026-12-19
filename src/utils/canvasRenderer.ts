@@ -18,13 +18,24 @@ import {
   easeOutCubic,
   easeOutExpo,
   getEffectiveFontFamily,
+  getLayerParallaxFactor,
   getSceneAtTime,
   normalizeBackdropSvgMarkup,
   normalizeSvgMarkup,
+  resolveActiveBackgroundCue,
+  resolveActiveScriptPerformance,
   resolveBackgroundTheme,
   splitCaptionWords,
   springPopScale,
+  type ActiveScriptPerformance,
 } from './studioLogic';
+import {
+  draw25DSpecularAura,
+  draw3DGroundShadow,
+  drawArticulated25DCharacter,
+  drawCheerConfettiBurst,
+  shouldUseArticulatedCharacterRig,
+} from './rigRenderer';
 import {
   createStyleRenderersRegistry,
   normalizeStyleId,
@@ -44,30 +55,51 @@ export function getCustomBackgroundCacheKey(sceneId: string): string {
   return `__bg__:${sceneId}`;
 }
 
+export function getBackgroundImageCacheKey(url: string): string {
+  return `__img__:${url}`;
+}
+
 export function syncSvgCache(
   cache: Map<string, SvgCacheEntry>,
   assets: Record<string, string>,
   onLoad: () => void,
   scenes?: SceneItem[],
 ): void {
-  const desiredEntries = new Map<string, string>();
+  const desiredSvgs = new Map<string, string>();
+  const desiredImages = new Set<string>();
+
   for (const [assetId, rawSvg] of Object.entries(assets)) {
-    desiredEntries.set(assetId, normalizeSvgMarkup(rawSvg, 400, 400));
+    desiredSvgs.set(assetId, normalizeSvgMarkup(rawSvg, 400, 400));
   }
   if (scenes && scenes.length > 0) {
     for (const sc of scenes) {
       if (sc.custom_background_svg && sc.custom_background_svg.trim()) {
         const bgSvg = normalizeBackdropSvgMarkup(sc.custom_background_svg);
-        if (bgSvg) desiredEntries.set(getCustomBackgroundCacheKey(sc.id), bgSvg);
+        if (bgSvg) desiredSvgs.set(getCustomBackgroundCacheKey(sc.id), bgSvg);
+      }
+      if (sc.background_image_url && sc.background_image_url.trim()) {
+        desiredImages.add(sc.background_image_url.trim());
+      }
+      if (Array.isArray(sc.background_cues)) {
+        for (const bc of sc.background_cues) {
+          if (bc.image_url && bc.image_url.trim()) {
+            desiredImages.add(bc.image_url.trim());
+          }
+        }
       }
     }
   }
 
   for (const cachedKey of cache.keys()) {
-    if (!desiredEntries.has(cachedKey)) cache.delete(cachedKey);
+    if (cachedKey.startsWith('__img__:')) {
+      const url = cachedKey.slice('__img__:'.length);
+      if (!desiredImages.has(url)) cache.delete(cachedKey);
+    } else if (!desiredSvgs.has(cachedKey)) {
+      cache.delete(cachedKey);
+    }
   }
 
-  for (const [entryKey, fullSvg] of desiredEntries.entries()) {
+  for (const [entryKey, fullSvg] of desiredSvgs.entries()) {
     const existing = cache.get(entryKey);
     if (existing && existing.svgMarkup === fullSvg) continue;
 
@@ -80,6 +112,24 @@ export function syncSvgCache(
     };
     img.src = encoded;
     cache.set(entryKey, entry);
+  }
+
+  for (const imageUrl of desiredImages) {
+    const key = getBackgroundImageCacheKey(imageUrl);
+    const existing = cache.get(key);
+    if (existing && existing.svgMarkup === imageUrl) continue;
+
+    const img = new Image();
+    if (/^https?:\/\//i.test(imageUrl)) {
+      img.crossOrigin = 'anonymous';
+    }
+    const entry: SvgCacheEntry = { svgMarkup: imageUrl, img, loaded: false };
+    img.onload = () => {
+      entry.loaded = true;
+      onLoad();
+    };
+    img.src = imageUrl;
+    cache.set(key, entry);
   }
 }
 
@@ -320,6 +370,15 @@ function drawLaserSweepBeam(
   c.restore();
 }
 
+interface DrawPlacementOptions {
+  perf?: ActiveScriptPerformance;
+  enable3DDepth?: boolean;
+  isLightBg?: boolean;
+  camFocalX?: number;
+  parallaxOffsetX?: number;
+  parallaxOffsetY?: number;
+}
+
 function drawPlacementAsset(
   c: CanvasRenderingContext2D,
   W: number,
@@ -330,6 +389,7 @@ function drawPlacementAsset(
   localTime: number,
   duration: number,
   overrideCenter: { x: number; y: number } | null = null,
+  options: DrawPlacementOptions = {},
 ): PlacementRenderResult {
   const enterAt = p.enter_at ?? 0;
   const exitAt = p.exit_at;
@@ -350,7 +410,11 @@ function drawPlacementAsset(
     return { cx: mapped.x, cy: mapped.y, size: 0, alpha: 0, dirX: 1, isMoving: false };
   }
 
-  const tf = computePlacementTransform(p, Math.max(0, effectiveLocal), duration);
+  const activeAction = options.perf?.action ?? p.animation;
+  const effectivePlacement: Placement =
+    activeAction !== p.animation ? { ...p, animation: activeAction } : p;
+
+  const tf = computePlacementTransform(effectivePlacement, Math.max(0, effectiveLocal), duration);
   const metrics = getAspectSafeMetrics(W, H);
   const mapped = overrideCenter ? overrideCenter : mapPlacementToStage(tf.baseXNorm, tf.baseYNorm, metrics);
 
@@ -381,12 +445,24 @@ function drawPlacementAsset(
 
   const enterPop = enterAt > 0.01 ? springPopScale(effectiveLocal, 0.28, 1.1) : 1;
   const finalAlpha = tf.alpha * exitFactor;
-  const cx = mapped.x + tf.offsetX + ambX;
-  const cy = mapped.y + tf.offsetY + ambY;
+  const cx = mapped.x + tf.offsetX + ambX + (options.parallaxOffsetX ?? 0);
+  const cy = mapped.y + tf.offsetY + ambY + (options.parallaxOffsetY ?? 0);
   const size = metrics.assetBaseSize * (p.scale || 1) * tf.animScale * ambScale * enterPop * (0.85 + 0.15 * exitFactor);
 
+  const depthEnabled = options.enable3DDepth !== false && p.realism_mode !== 'flat';
+  const depthStrength = p.depth_3d ?? 0.8;
+
+  // Grounded 2.5D ambient occlusion + cast shadow (except floating orbital objects)
+  if (depthEnabled && activeAction !== 'orbit_float' && activeAction !== 'float' && size > 12) {
+    const elevation = Math.max(0, -tf.offsetY);
+    c.save();
+    c.globalAlpha = finalAlpha;
+    draw3DGroundShadow(c, cx, cy, size, elevation, tf.dirX, Boolean(options.isLightBg), depthStrength);
+    c.restore();
+  }
+
   // Background character VFX drawn behind the asset
-  if (p.animation === 'pulse_ping') {
+  if (activeAction === 'pulse_ping') {
     drawPulsePingRings(c, cx, cy, size, localTime, style);
   }
   if (showPulseGlow && size > 4) {
@@ -402,6 +478,7 @@ function drawPlacementAsset(
     c.restore();
   }
 
+  const useRig = shouldUseArticulatedCharacterRig(p.asset_id, p.realism_mode);
   const cacheEntry = p.asset_id ? cache.get(p.asset_id) : undefined;
   c.save();
   c.globalAlpha = finalAlpha;
@@ -409,8 +486,22 @@ function drawPlacementAsset(
   if (tf.rotationRad + ambRot !== 0) c.rotate(tf.rotationRad + ambRot);
   if (tf.animScaleX !== 1 || tf.animScaleY !== 1) c.scale(tf.animScaleX, tf.animScaleY);
 
-  if (cacheEntry && cacheEntry.loaded) {
+  if (useRig) {
+    const variant = p.asset_id.toLowerCase().includes('worker') ? 'worker' : 'engineer';
+    const rigPerf: ActiveScriptPerformance = options.perf ?? {
+      action: activeAction,
+      expression: p.expression ?? (activeAction === 'cheer' ? 'excited' : activeAction === 'wave' ? 'happy' : 'neutral'),
+      blinkOpen: 1,
+      gazeX: 0,
+      gazeY: 0,
+      mouthState: p.mouth_state ?? (activeAction === 'cheer' ? 'wide' : 'closed'),
+    };
+    drawArticulated25DCharacter(c, size, localTime, rigPerf, tf.dirX, tf.isMoving, variant);
+  } else if (cacheEntry && cacheEntry.loaded) {
     c.drawImage(cacheEntry.img, -size / 2, -size / 2, size, size);
+    if (depthEnabled && size > 24) {
+      draw25DSpecularAura(c, 0, 0, size, depthStrength * 0.72, options.camFocalX ?? 0.5);
+    }
   } else if (p.asset_id) {
     drawRoundedRectPath(c, -size / 2, -size / 2, size, size, 24);
     c.fillStyle = style.palette.surface;
@@ -428,8 +519,13 @@ function drawPlacementAsset(
   c.restore();
 
   // Foreground character VFX drawn in front of the asset
-  if (p.animation === 'drill_bore') {
+  if (activeAction === 'drill_bore') {
     drawDrillParticles(c, cx, cy, size, tf.dirX, localTime, style);
+  } else if (activeAction === 'cheer') {
+    c.save();
+    c.globalAlpha = finalAlpha;
+    drawCheerConfettiBurst(c, cx, cy, size, localTime);
+    c.restore();
   }
 
   return {
@@ -1754,13 +1850,15 @@ function drawCoverImage(
   img: HTMLImageElement,
   W: number,
   H: number,
+  kenBurnsProgress = 0,
 ): void {
   const iw = img.naturalWidth || W;
   const ih = img.naturalHeight || H;
-  const scale = Math.max(W / iw, H / ih);
+  const driftZoom = 1 + 0.06 * clamp(kenBurnsProgress, 0, 1);
+  const scale = Math.max(W / iw, H / ih) * driftZoom;
   const dw = iw * scale;
   const dh = ih * scale;
-  const dx = (W - dw) / 2;
+  const dx = (W - dw) / 2 + Math.sin(kenBurnsProgress * Math.PI) * W * 0.012;
   const dy = (H - dh) / 2;
   c.drawImage(img, dx, dy, dw, dh);
 }
@@ -1774,9 +1872,23 @@ function renderSceneBackground(
   localTime: number,
   isDiagramStyle = false,
   customBgEntry?: SvgCacheEntry,
+  bgImageEntry?: SvgCacheEntry,
+  duration = 5.0,
 ): void {
   c.save();
-  c.clearRect(0, 0, W, H);
+  if (bgImageEntry && bgImageEntry.loaded) {
+    c.fillStyle = '#0F172A';
+    c.fillRect(0, 0, W, H);
+    drawCoverImage(c, bgImageEntry.img, W, H, clamp(localTime / Math.max(0.5, duration), 0, 1));
+    // Soft atmospheric vignette & readability scrim so 2.5D actors pop cleanly over photos
+    const vig = c.createRadialGradient(W / 2, H * 0.45, Math.min(W, H) * 0.22, W / 2, H / 2, Math.max(W, H) * 0.72);
+    vig.addColorStop(0, 'rgba(15, 23, 42, 0.14)');
+    vig.addColorStop(1, 'rgba(15, 23, 42, 0.56)');
+    c.fillStyle = vig;
+    c.fillRect(0, 0, W, H);
+    c.restore();
+    return;
+  }
 
   if (customBgEntry && customBgEntry.loaded) {
     c.fillStyle = isDiagramStyle ? '#FFFFFF' : style.palette.background;
@@ -2846,6 +2958,7 @@ function renderStoryBeatWorld(
   localTime: number,
   duration: number,
   isLightBg = false,
+  cam?: { translateX: number; translateY: number; focalX: number },
 ): void {
   const layerOrder = { background: 0, midground: 1, foreground: 2 };
   const indexed = scene.placements.map((p, idx) => ({ p, idx }));
@@ -2853,9 +2966,32 @@ function renderStoryBeatWorld(
     (a, b) => layerOrder[a.p.layer ?? 'midground'] - layerOrder[b.p.layer ?? 'midground'],
   );
 
+  const enable3DDepth = scene.enable_3d_depth !== false;
   const results: PlacementRenderResult[] = new Array(scene.placements.length);
   for (const item of sorted) {
-    results[item.idx] = drawPlacementAsset(c, W, H, style, cache, item.p, localTime, duration);
+    const perf = resolveActiveScriptPerformance(item.p, item.idx, scene, localTime, duration);
+    const parallaxFactor = getLayerParallaxFactor(item.p.layer);
+    const parallaxOffsetX = cam ? (parallaxFactor - 1) * -cam.translateX * 0.28 : 0;
+    const parallaxOffsetY = cam ? (parallaxFactor - 1) * -cam.translateY * 0.16 : 0;
+    results[item.idx] = drawPlacementAsset(
+      c,
+      W,
+      H,
+      style,
+      cache,
+      item.p,
+      localTime,
+      duration,
+      null,
+      {
+        perf,
+        enable3DDepth,
+        isLightBg,
+        camFocalX: cam?.focalX ?? 0.5,
+        parallaxOffsetX,
+        parallaxOffsetY,
+      },
+    );
   }
 
   renderSceneLaserBeams(c, W, H, style, scene.placements, results, localTime);
@@ -2950,11 +3086,19 @@ function renderSingleSceneVisual(
   duration: number,
   isDiagramStyle = false,
 ): void {
-  const bgTheme = resolveBackgroundTheme(scene, isDiagramStyle ? 'diagram_explainer' : 'clean_vector');
+  const styleId: StyleId = isDiagramStyle ? 'diagram_explainer' : 'clean_vector';
+  const bgState = resolveActiveBackgroundCue(scene, localTime, duration, styleId);
+  const bgTheme = bgState.currentTheme;
   const isLightBg = isLightBackgroundTheme(bgTheme, style, isDiagramStyle);
   const cam = computeKeyframedCameraTransform(scene, localTime, duration, W, H);
   const customBgEntry = scene.custom_background_svg
     ? svgCache.get(getCustomBackgroundCacheKey(scene.id))
+    : undefined;
+  const currentBgImgEntry = bgState.currentImageUrl
+    ? svgCache.get(getBackgroundImageCacheKey(bgState.currentImageUrl))
+    : undefined;
+  const prevBgImgEntry = bgState.prevImageUrl
+    ? svgCache.get(getBackgroundImageCacheKey(bgState.prevImageUrl))
     : undefined;
 
   ctx.save();
@@ -2968,16 +3112,70 @@ function renderSingleSceneVisual(
         : style.palette.background;
   ctx.fillRect(0, 0, W, H);
 
-  // Unified un-damped world camera transform for keyframed moves (or full-frame legacy camera)
+  // Unified edge-clamped studio camera transform (optical log-zoom & moving-asset tracking)
   ctx.translate(W / 2 + cam.translateX, H / 2 + cam.translateY);
   ctx.scale(cam.scale, cam.scale);
   ctx.translate(-W / 2, -H / 2);
 
-  renderSceneBackground(ctx, W, H, style, bgTheme, localTime, isDiagramStyle, customBgEntry);
+  // Dynamic background layer (supports mid-scene crossfade / wipe / zoom switches + real photos!)
+  if (bgState.prevTheme && bgState.blend < 0.999) {
+    renderSceneBackground(
+      ctx,
+      W,
+      H,
+      style,
+      bgState.prevTheme,
+      localTime,
+      isDiagramStyle,
+      customBgEntry,
+      prevBgImgEntry,
+      duration,
+    );
+    ctx.save();
+    if (bgState.transition === 'wipe') {
+      ctx.beginPath();
+      ctx.rect(0, 0, W * bgState.blend, H);
+      ctx.clip();
+    } else if (bgState.transition === 'zoom') {
+      const z = 1.08 - 0.08 * bgState.blend;
+      ctx.globalAlpha = bgState.blend;
+      ctx.translate(W / 2, H / 2);
+      ctx.scale(z, z);
+      ctx.translate(-W / 2, -H / 2);
+    } else {
+      ctx.globalAlpha = bgState.blend;
+    }
+    renderSceneBackground(
+      ctx,
+      W,
+      H,
+      style,
+      bgTheme,
+      localTime,
+      isDiagramStyle,
+      bgState.currentImageUrl ? undefined : customBgEntry,
+      currentBgImgEntry,
+      duration,
+    );
+    ctx.restore();
+  } else {
+    renderSceneBackground(
+      ctx,
+      W,
+      H,
+      style,
+      bgTheme,
+      localTime,
+      isDiagramStyle,
+      bgState.currentImageUrl ? undefined : customBgEntry,
+      currentBgImgEntry,
+      duration,
+    );
+  }
 
   switch (scene.template) {
     case 'story_beat':
-      renderStoryBeatWorld(ctx, W, H, style, svgCache, scene, localTime, duration, isLightBg);
+      renderStoryBeatWorld(ctx, W, H, style, svgCache, scene, localTime, duration, isLightBg, cam);
       break;
     case 'diagram_callout':
       renderDiagramCallout(ctx, W, H, style, svgCache, scene, localTime, duration);
