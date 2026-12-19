@@ -24,6 +24,7 @@ import type {
   SceneItem,
   SkillDefinition,
   StyleConfig,
+  StyleId,
   TargetLanguage,
   VideoFormat,
   VoiceoverSettings,
@@ -52,6 +53,7 @@ import {
 import { BUILTIN_SKILLS, generatePuppetcastOfflineProject } from './utils/skills';
 import { playSfxOneShot, startSfxBed, stopSfxBed } from './utils/sfxSynth';
 import { renderFrameAtTime, syncSvgCache, type SvgCacheEntry } from './utils/canvasRenderer';
+import { normalizeStyleId, STYLE_OPTIONS } from './utils/styleRenderers';
 import { SceneListPanel } from './components/SceneListPanel';
 import { SceneInspectorPanel } from './components/SceneInspectorPanel';
 import { SkillsPanel } from './components/SkillsPanel';
@@ -99,6 +101,12 @@ export default function App() {
     return Array.isArray(saved) ? saved : [];
   });
   const [activeSkillId, setActiveSkillId] = useState<string>('puppetcast');
+  const [styleId, setStyleId] = useState<StyleId>(() => {
+    const saved = loadJsonStorage<string>(STORAGE_KEYS.STYLE_ID, '');
+    if (saved) return normalizeStyleId(saved);
+    const proj = normalizeProject(loadJsonStorage(STORAGE_KEYS.PROJECT, DEFAULT_PROJECT));
+    return normalizeStyleId(proj.style_id || 'clean_vector');
+  });
   const [sfxEnabled, setSfxEnabled] = useState(true);
   const [aiInitialTopic, setAIInitialTopic] = useState('');
 
@@ -150,6 +158,7 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const svgCacheRef = useRef<Map<string, SvgCacheEntry>>(new Map());
   const styleRef = useRef(styleConfig);
+  const styleIdRef = useRef<StyleId>(styleId);
   const projectRef = useRef(projectData);
   const timeRef = useRef(currentTime);
   const playingRef = useRef(isPlaying);
@@ -157,6 +166,7 @@ export default function App() {
   const lastTsRef = useRef<number | null>(null);
 
   styleRef.current = styleConfig;
+  styleIdRef.current = styleId;
   projectRef.current = projectData;
   timeRef.current = currentTime;
   playingRef.current = isPlaying;
@@ -183,13 +193,41 @@ export default function App() {
   const drawNow = useCallback((t: number) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    renderFrameAtTime(canvas, styleRef.current, projectRef.current, svgCacheRef.current, t);
+    renderFrameAtTime(
+      canvas,
+      styleRef.current,
+      projectRef.current,
+      svgCacheRef.current,
+      t,
+      styleIdRef.current,
+    );
   }, []);
+
+  const handleSelectStyleId = useCallback(
+    (nextStyleId: StyleId) => {
+      const clean = normalizeStyleId(nextStyleId);
+      styleIdRef.current = clean;
+      setStyleId(clean);
+      saveJsonStorage(STORAGE_KEYS.STYLE_ID, clean);
+      setProjectData((prev) => {
+        const next = { ...prev, style_id: clean };
+        projectRef.current = next;
+        return next;
+      });
+      // Immediately repaint current frame in the newly selected renderer
+      drawNow(timeRef.current);
+    },
+    [drawNow],
+  );
 
   // Persist changes locally
   useEffect(() => {
     saveJsonStorage(STORAGE_KEYS.STYLE, styleConfig);
   }, [styleConfig]);
+
+  useEffect(() => {
+    saveJsonStorage(STORAGE_KEYS.STYLE_ID, styleId);
+  }, [styleId]);
 
   useEffect(() => {
     saveJsonStorage(STORAGE_KEYS.PROJECT, projectData);
@@ -213,7 +251,26 @@ export default function App() {
       drawNow(timeRef.current);
     });
     drawNow(timeRef.current);
-  }, [projectData, styleConfig, drawNow]);
+  }, [projectData, styleConfig, styleId, drawNow]);
+
+  // Preload bundled canvas style fonts so switching styles never flashes a fallback font
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.fonts?.load) return;
+    let cancelled = false;
+    const loads = [
+      document.fonts.load('400 40px "Patrick Hand"'),
+      document.fonts.load('400 32px "Silkscreen"'),
+      document.fonts.load('700 32px "Silkscreen"'),
+      document.fonts.load('600 32px "JetBrains Mono"'),
+      document.fonts.load('700 32px "Plus Jakarta Sans"'),
+    ];
+    Promise.allSettled(loads).then(() => {
+      if (!cancelled) drawNow(timeRef.current);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [drawNow]);
 
   // Redraw when switching back to preview tab on mobile
   useEffect(() => {
@@ -413,6 +470,13 @@ export default function App() {
     (rawObj: unknown) => {
       pausePlayback();
       const normalized = normalizeProject(rawObj);
+      if (normalized.style_id) {
+        styleIdRef.current = normalized.style_id;
+        setStyleId(normalized.style_id);
+        saveJsonStorage(STORAGE_KEYS.STYLE_ID, normalized.style_id);
+      } else {
+        normalized.style_id = styleIdRef.current;
+      }
       projectRef.current = normalized;
       setProjectData(normalized);
       setSelectedSceneIndex(0);
@@ -849,7 +913,7 @@ export default function App() {
         const safeTitle = (projectRef.current.title || 'explainer-video')
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, '-');
-        a.download = `${safeTitle}.webm`;
+        a.download = `${safeTitle}-${styleIdRef.current}.webm`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 2000);
       }
@@ -1056,12 +1120,76 @@ export default function App() {
           />
         </aside>
 
-        {/* CENTER STAGE: Live 9:16 Canvas & Transport */}
+        {/* CENTER STAGE: Live Style Switcher, Aspect Ratio & Canvas */}
         <section
           className={`${
             mobileTab === 'preview' ? 'flex' : 'hidden'
           } lg:flex flex-1 min-w-0 min-h-0 bg-slate-950 flex-col`}
         >
+          {/* Live Render Style Switcher & Format Bar */}
+          <div className="shrink-0 bg-slate-900/80 border-b border-slate-800 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+            <div
+              className="flex items-center gap-1 overflow-x-auto studio-scroll max-w-full"
+              role="radiogroup"
+              aria-label="Video render style"
+              data-testid="style-switcher"
+            >
+              {STYLE_OPTIONS.map((opt) => {
+                const active = styleId === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-testid={`style-btn-${opt.id}`}
+                    title={opt.description}
+                    onClick={() => handleSelectStyleId(opt.id)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-indigo-600/25 border-indigo-400 text-white shadow-sm'
+                        : 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-600 hover:text-white'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-sm border border-white/25 shrink-0"
+                      style={{ background: `linear-gradient(135deg, ${opt.swatchBg} 45%, ${opt.swatchAccent} 100%)` }}
+                      aria-hidden="true"
+                    />
+                    <span className="hidden sm:inline">{opt.label}</span>
+                    <span className="sm:hidden">{opt.shortLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="inline-flex items-center rounded-lg border border-slate-800 bg-slate-950 p-0.5 shrink-0" role="group" aria-label="Canvas aspect ratio">
+              {(['short', 'long'] as const).map((fmt) => {
+                const active = (projectData.format || 'short') === fmt;
+                return (
+                  <button
+                    key={fmt}
+                    type="button"
+                    aria-pressed={active}
+                    data-testid={`format-btn-${fmt}`}
+                    onClick={() => {
+                      setProjectData((prev) => {
+                        const next = { ...prev, format: fmt };
+                        projectRef.current = next;
+                        return next;
+                      });
+                    }}
+                    className={`px-2 py-1 rounded-md text-[11px] font-mono font-semibold transition ${
+                      active ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {fmt === 'short' ? '9:16' : '16:9'}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="flex-1 min-h-0 w-full flex items-center justify-center p-3 lg:p-5 overflow-hidden">
             <canvas
               ref={canvasRef}
@@ -1071,7 +1199,8 @@ export default function App() {
               data-playing={isPlaying ? 'true' : 'false'}
               data-scene-index={selectedSceneIndex}
               data-format={projectData.format || 'short'}
-              aria-label={`Live ${projectData.format === 'long' ? '16:9' : '9:16'} video preview showing scene ${selectedSceneIndex + 1}`}
+              data-style-id={styleId}
+              aria-label={`Live ${projectData.format === 'long' ? '16:9' : '9:16'} ${styleId} video preview showing scene ${selectedSceneIndex + 1}`}
               className={`max-h-full max-w-full ${
                 projectData.format === 'long' ? 'aspect-[16/9]' : 'aspect-[9/16]'
               } rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl shadow-black/70`}

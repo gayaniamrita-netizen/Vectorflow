@@ -1,3 +1,12 @@
+export type StyleId =
+  | 'clean_vector'
+  | 'paper_puppet'
+  | 'whiteboard_sketch'
+  | 'retro_crt'
+  | 'pixel_art';
+
+export type MouthState = 'closed' | 'small' | 'open' | 'wide';
+
 export type TemplateType =
   | 'story_beat'
   | 'title_hook'
@@ -105,6 +114,8 @@ export interface Placement {
   animation: AnimationType;
   label: string;
   target_asset_id?: string;
+  pose?: string;
+  mouth_state?: MouthState;
 }
 
 export interface TimelineStep {
@@ -213,6 +224,7 @@ export interface SceneItem {
 export interface ProjectData {
   title: string;
   target_duration_sec?: number;
+  style_id?: StyleId;
   skill_id?: string;
   format?: VideoFormat;
   paper_grain?: boolean;

@@ -7,7 +7,9 @@
       "dependencies": {
         "@fontsource/jetbrains-mono": "^5.3.1",
         "@fontsource/noto-sans-sinhala": "^5.3.1",
+        "@fontsource/patrick-hand": "^5.3.1",
         "@fontsource/plus-jakarta-sans": "^5.3.1",
+        "@fontsource/silkscreen": "^5.3.1",
         "@google/genai": "^2.4.0",
         "@tailwindcss/vite": "^4.3.3",
         "@vitejs/plugin-react": "^6.1.1",
@@ -273,7 +275,11 @@
 
     "@fontsource/noto-sans-sinhala": ["@fontsource/noto-sans-sinhala@5.3.1", "", {}, "sha512-uf4yMhFnKqWxUZ4zAD8NdNmki28wW0oZJ4WUpoYNL1hPG0ESx0yj0P2Pe6n2lxJHdXJZrjy0sFTAV6WFfBeaLw=="],
 
+    "@fontsource/patrick-hand": ["@fontsource/patrick-hand@5.3.1", "", {}, "sha512-09gcMbAZtSC6L2zNQbG8gzk/F/899zlTAHTaKZk0J3YepQf0q1XLgWlWztijKfXyg/wTOG2psBgsMd+aPMAkAw=="],
+
     "@fontsource/plus-jakarta-sans": ["@fontsource/plus-jakarta-sans@5.3.1", "", {}, "sha512-69CJHuzGRXTqjLASkPMomwWcv/DBC34jMnQulLyag+2hjfFtcCg8MwRcCgquIVRPx99AZq3rqvKBDOu8a/WCaQ=="],
+
+    "@fontsource/silkscreen": ["@fontsource/silkscreen@5.3.1", "", {}, "sha512-NsQhXTDd00V2kmK4QdQs5SQBg6zM2aUM67yp5V2fBAiE95yYO5yR7WMJj7rC/N5tyCesZdzJBzWvcQcgvxFGXw=="],
 
     "@google/genai": ["@google/genai@2.32.0", "", { "dependencies": { "google-auth-library": "^10.3.0", "p-retry": "^4.6.2", "protobufjs": "^7.5.4", "ws": "^8.18.0" }, "peerDependencies": { "@modelcontextprotocol/sdk": "^1.25.2" }, "optionalPeers": ["@modelcontextprotocol/sdk"], "hasInstallScript": true }, "sha512-60c79uXpR0a47bmGqDxbXEBuQUalNmwo5mx5kqb91jIW4FoqpsLSt86DeVhRhtH5+s/16Wqxt3sXzFQn2U1OHQ=="],
 

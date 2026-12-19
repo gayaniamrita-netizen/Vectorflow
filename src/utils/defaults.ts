@@ -13,6 +13,7 @@ import type {
 
 export const STORAGE_KEYS = {
   STYLE: 'efv_style_json_v1',
+  STYLE_ID: 'efv_style_id_v1',
   PROJECT: 'efv_project_json_v1',
   AI: 'efv_ai_settings_v1',
   GEMINI_MODELS: 'efv_gemini_models_v1',

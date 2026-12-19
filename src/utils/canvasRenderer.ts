@@ -4,6 +4,7 @@ import type {
   ResolvedBackgroundTheme,
   SceneItem,
   StyleConfig,
+  StyleId,
 } from '../types/studio';
 import { DEFAULT_STYLE } from './defaults';
 import {
@@ -20,6 +21,14 @@ import {
   resolveBackgroundTheme,
   splitCaptionWords,
 } from './studioLogic';
+import {
+  createStyleRenderersRegistry,
+  normalizeStyleId,
+  STYLE_OPTIONS,
+  type RenderStylePlugin,
+  type SceneRenderContext,
+} from './styleRenderers';
+import { getAspectSafeMetrics, mapPlacementToStage } from './styleRenderers/drawingPrimitives';
 
 export interface SvgCacheEntry {
   svgMarkup: string;
@@ -303,11 +312,11 @@ function drawPlacementAsset(
   overrideCenter: { x: number; y: number } | null = null,
 ): PlacementRenderResult {
   const tf = computePlacementTransform(p, localTime, duration);
-  const baseX = overrideCenter ? overrideCenter.x : tf.baseXNorm * W;
-  const baseY = overrideCenter ? overrideCenter.y : tf.baseYNorm * H;
-  const cx = baseX + tf.offsetX;
-  const cy = baseY + tf.offsetY;
-  const size = 240 * (p.scale || 1) * tf.animScale;
+  const metrics = getAspectSafeMetrics(W, H);
+  const mapped = overrideCenter ? overrideCenter : mapPlacementToStage(tf.baseXNorm, tf.baseYNorm, metrics);
+  const cx = mapped.x + tf.offsetX;
+  const cy = mapped.y + tf.offsetY;
+  const size = metrics.assetBaseSize * (p.scale || 1) * tf.animScale;
 
   // Background character VFX drawn behind the asset
   if (p.animation === 'pulse_ping') {
@@ -1373,9 +1382,13 @@ function renderCaptions(
 
   const pal = style.palette;
   const cap = style.caption_pill || DEFAULT_STYLE.caption_pill;
+  const metrics = getAspectSafeMetrics(W, H);
   const isSinhala = containsSinhala(narration);
   const fontFamily = getEffectiveFontFamily(style.fonts.body, narration);
-  let fontSize = isSinhala ? Math.min(cap.font_size || 44, 42) : cap.font_size || 44;
+  const baseFontSize = metrics.isLandscape
+    ? Math.min(cap.font_size || 44, metrics.captionFontSize)
+    : cap.font_size || 44;
+  let fontSize = isSinhala ? Math.min(baseFontSize, 40) : baseFontSize;
 
   // Compute weights safely across Unicode scripts (do not strip Sinhala letters!)
   const weights = words.map((w) => {
@@ -1397,7 +1410,7 @@ function renderCaptions(
   }
 
   c.save();
-  const maxPillTextWidth = W - 160;
+  const maxPillTextWidth = metrics.captionMaxWidth;
   c.font = `800 ${fontSize}px ${fontFamily}`;
 
   // Gently reduce font size only if a single intact word exceeds safe margin width
@@ -1450,7 +1463,7 @@ function renderCaptions(
   const pillW = maxLineW + padX * 2;
   const pillH = visibleLines.length * lineHeight + padY * 2;
   const pillX = (W - pillW) / 2;
-  const pillY = H - 140 - pillH;
+  const pillY = H - metrics.captionBottomMargin - pillH;
 
   drawRoundedRectPath(c, pillX, pillY, pillW, pillH, cap.border_radius || 26);
   c.fillStyle = cap.background || 'rgba(15, 23, 42, 0.92)';
@@ -1541,40 +1554,43 @@ function renderStoryBeatOverlay(
 ): void {
   if (!scene.heading && !scene.beat_role) return;
   const pal = style.palette;
+  const metrics = getAspectSafeMetrics(W, H);
   const enter = easeOutCubic(localTime / 0.5);
 
-  const topScrim = c.createLinearGradient(0, 0, 0, H * 0.24);
+  const scrimH = H * (metrics.isLandscape ? 0.28 : 0.24);
+  const topScrim = c.createLinearGradient(0, 0, 0, scrimH);
   topScrim.addColorStop(0, hexToRgba(pal.background, 0.72));
   topScrim.addColorStop(1, 'transparent');
   c.save();
   c.fillStyle = topScrim;
-  c.fillRect(0, 0, W, H * 0.24);
+  c.fillRect(0, 0, W, scrimH);
 
   c.globalAlpha = enter;
   c.textAlign = 'center';
   c.textBaseline = 'top';
 
-  let y = 96;
+  let y = metrics.headingTop;
   if (scene.beat_role) {
     const roleText = scene.beat_role.toUpperCase();
     const roleIsSinhala = containsSinhala(scene.beat_role);
-    c.font = `700 ${roleIsSinhala ? 22 : 20}px ${getEffectiveFontFamily(style.fonts.body, scene.beat_role)}`;
+    c.font = `700 ${roleIsSinhala ? 22 : metrics.isLandscape ? 18 : 20}px ${getEffectiveFontFamily(style.fonts.body, scene.beat_role)}`;
     c.fillStyle = hexToRgba(pal.secondary, 0.92);
     c.fillText(roleIsSinhala ? scene.beat_role : roleText, W / 2, y);
-    y += roleIsSinhala ? 38 : 34;
+    y += roleIsSinhala ? 38 : metrics.isLandscape ? 28 : 34;
   }
 
   if (scene.heading) {
     const hSinhala = containsSinhala(scene.heading);
-    c.font = `800 ${hSinhala ? 50 : 54}px ${getEffectiveFontFamily(style.fonts.heading, scene.heading)}`;
+    const hSize = metrics.isLandscape ? (hSinhala ? 44 : 46) : hSinhala ? 50 : 54;
+    c.font = `800 ${hSize}px ${getEffectiveFontFamily(style.fonts.heading, scene.heading)}`;
     c.shadowColor = hexToRgba(pal.background, 0.85);
     c.shadowBlur = 18;
     c.shadowOffsetY = 4;
     c.fillStyle = pal.text_primary;
-    const lines = wrapTextLines(c, scene.heading, W - 150);
+    const lines = wrapTextLines(c, scene.heading, metrics.headingMaxWidth);
     lines.slice(0, 2).forEach((ln) => {
       c.fillText(ln, W / 2, y);
-      y += hSinhala ? 72 : 66;
+      y += hSinhala ? hSize * 1.42 : hSize * 1.22;
     });
   }
   c.restore();
@@ -1920,15 +1936,62 @@ function renderHudCard(
   c.restore();
 }
 
+const cleanVectorPlugin: RenderStylePlugin = {
+  id: 'clean_vector',
+  meta: STYLE_OPTIONS.find((s) => s.id === 'clean_vector')!,
+  getTransitionBackdrop: (style) => style.palette.background,
+  renderScene: (rc) => {
+    renderSingleSceneVisual(
+      rc.ctx,
+      rc.W,
+      rc.H,
+      rc.style,
+      rc.svgCache,
+      rc.scene,
+      rc.localTime,
+      rc.duration,
+    );
+    renderPaletteMoodWash(rc.ctx, rc.W, rc.H, rc.scene.palette_mood);
+    renderWeatherLayer(rc.ctx, rc.W, rc.H, rc.scene.weather, rc.localTime);
+  },
+  postProcess: (rc) => {
+    if (rc.project.paper_grain) {
+      renderPaperGrainOverlay(rc.ctx, rc.W, rc.H);
+    }
+  },
+  renderHudCard: (rc) => {
+    renderHudCard(rc.ctx, rc.W, rc.H, rc.style, rc.scene.hud_card, rc.localTime, rc.duration);
+  },
+  renderCaptions: (rc) => {
+    if (rc.scene.template === 'story_beat' && rc.scene.narration && rc.scene.narration.trim()) {
+      const botScrim = rc.ctx.createLinearGradient(0, rc.H * 0.72, 0, rc.H);
+      botScrim.addColorStop(0, 'transparent');
+      botScrim.addColorStop(1, hexToRgba(rc.style.palette.background, 0.72));
+      rc.ctx.save();
+      rc.ctx.fillStyle = botScrim;
+      rc.ctx.fillRect(0, rc.H * 0.72, rc.W, rc.H * 0.28);
+      rc.ctx.restore();
+    }
+    renderCaptions(rc.ctx, rc.W, rc.H, rc.style, rc.scene.narration, rc.localTime, rc.duration);
+  },
+};
+
+export const STYLE_RENDERERS: Record<StyleId, RenderStylePlugin> =
+  createStyleRenderersRegistry(cleanVectorPlugin);
+
 export function renderFrameAtTime(
   canvas: HTMLCanvasElement,
   style: StyleConfig,
   project: ProjectData,
   svgCache: Map<string, SvgCacheEntry>,
   t: number,
+  styleIdOverride?: StyleId,
 ): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
+
+  const styleId = normalizeStyleId(styleIdOverride ?? project.style_id ?? 'clean_vector');
+  const renderer = STYLE_RENDERERS[styleId];
 
   const isLong = project.format === 'long';
   const W = isLong ? 1920 : Number(style.width) || 1080;
@@ -1937,6 +2000,8 @@ export function renderFrameAtTime(
     canvas.width = W;
     canvas.height = H;
   }
+
+  const metrics = getAspectSafeMetrics(W, H);
 
   if (project.scenes.length === 0) {
     renderSceneBackground(ctx, W, H, style, 'clean_studio', 0);
@@ -1953,6 +2018,38 @@ export function renderFrameAtTime(
   const info = getSceneAtTime(project.scenes, t);
   if (!info) return;
   const { scene, index, localTime, duration } = info;
+  const bgTheme = resolveBackgroundTheme(scene);
+  const progress = clamp(localTime / Math.max(0.5, duration), 0, 1);
+
+  const buildSceneRc = (
+    targetCtx: CanvasRenderingContext2D,
+    sc: SceneItem,
+    scIdx: number,
+    lt: number,
+    dur: number,
+    isTransitionPass = false,
+  ): SceneRenderContext => ({
+    ctx: targetCtx,
+    W,
+    H,
+    metrics,
+    style,
+    project,
+    scene: sc,
+    sceneIndex: scIdx,
+    bgTheme: resolveBackgroundTheme(sc),
+    localTime: lt,
+    globalTime: t,
+    duration: dur,
+    progress: clamp(lt / Math.max(0.5, dur), 0, 1),
+    svgCache,
+    isTransitionPass,
+  });
+
+  const mainRc = buildSceneRc(ctx, scene, index, localTime, duration, false);
+  mainRc.bgTheme = bgTheme;
+  mainRc.progress = progress;
+
   const transition = scene.transition || 'fade';
   const prevScene = index > 0 ? project.scenes[index - 1] : null;
   const inTransition =
@@ -1970,17 +2067,12 @@ export function renderFrameAtTime(
 
     if (pCtx && cCtx) {
       const prevDur = Math.max(0.5, prevScene.duration_sec || 4);
-      renderSingleSceneVisual(pCtx, W, H, style, svgCache, prevScene, prevDur, prevDur);
-      renderPaletteMoodWash(pCtx, W, H, prevScene.palette_mood);
-      renderWeatherLayer(pCtx, W, H, prevScene.weather, prevDur);
-
-      renderSingleSceneVisual(cCtx, W, H, style, svgCache, scene, localTime, duration);
-      renderPaletteMoodWash(cCtx, W, H, scene.palette_mood);
-      renderWeatherLayer(cCtx, W, H, scene.weather, localTime);
+      renderer.renderScene(buildSceneRc(pCtx, prevScene, index - 1, prevDur, prevDur, true));
+      renderer.renderScene(buildSceneRc(cCtx, scene, index, localTime, duration, true));
 
       ctx.save();
       ctx.clearRect(0, 0, W, H);
-      ctx.fillStyle = style.palette.background;
+      ctx.fillStyle = renderer.getTransitionBackdrop(style);
       ctx.fillRect(0, 0, W, H);
 
       if (transition === 'pan_left') {
@@ -2003,7 +2095,6 @@ export function renderFrameAtTime(
         ctx.drawImage(currTransitionCanvas, -W / 2, -H / 2);
         ctx.restore();
       } else {
-        // Default smooth crossfade
         ctx.globalAlpha = 1 - p;
         ctx.drawImage(prevTransitionCanvas, 0, 0);
         ctx.globalAlpha = p;
@@ -2011,34 +2102,22 @@ export function renderFrameAtTime(
       }
       ctx.restore();
     } else {
-      renderSingleSceneVisual(ctx, W, H, style, svgCache, scene, localTime, duration);
-      renderPaletteMoodWash(ctx, W, H, scene.palette_mood);
-      renderWeatherLayer(ctx, W, H, scene.weather, localTime);
+      renderer.renderScene(mainRc);
     }
   } else {
-    renderSingleSceneVisual(ctx, W, H, style, svgCache, scene, localTime, duration);
-    renderPaletteMoodWash(ctx, W, H, scene.palette_mood);
-    renderWeatherLayer(ctx, W, H, scene.weather, localTime);
+    renderer.renderScene(mainRc);
   }
 
-  // Subtle fixed-seed painted paper grain overlay (puppetcast grain.py)
-  if (project.paper_grain) {
-    renderPaperGrainOverlay(ctx, W, H);
+  // Style-specific post-processing pass (grain, paper fibers, CRT scanlines/RGB split, pixel grid)
+  if (renderer.postProcess) {
+    renderer.postProcess(mainRc);
   }
 
-  // Screen-space HUD card (NameCard, BigNumber count-up, Stamp, DateCard)
-  renderHudCard(ctx, W, H, style, scene.hud_card, localTime, duration);
-
-  // Subtle bottom readability scrim for story beats before drawing crisp captions on top
-  if (scene.template === 'story_beat' && scene.narration && scene.narration.trim()) {
-    const botScrim = ctx.createLinearGradient(0, H * 0.72, 0, H);
-    botScrim.addColorStop(0, 'transparent');
-    botScrim.addColorStop(1, hexToRgba(style.palette.background, 0.72));
-    ctx.save();
-    ctx.fillStyle = botScrim;
-    ctx.fillRect(0, H * 0.72, W, H * 0.28);
-    ctx.restore();
+  // Style-matched HUD story card (date_card, name_card, big_number, stamp)
+  if (renderer.renderHudCard) {
+    renderer.renderHudCard(mainRc);
   }
 
-  renderCaptions(ctx, W, H, style, scene.narration, localTime, duration);
+  // Style-matched narration captions (always drawn last for crisp legibility)
+  renderer.renderCaptions(mainRc);
 }

@@ -292,9 +292,15 @@ export function resolveCharacterAnimation(
 
 export function normalizeProject(raw: unknown): ProjectData {
   const input = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const validStyleIds = ['clean_vector', 'paper_puppet', 'whiteboard_sketch', 'retro_crt', 'pixel_art'];
+  const rawStyleId = typeof input.style_id === 'string' ? input.style_id.trim() : '';
+
   const proj: ProjectData = {
     title:
       typeof input.title === 'string' && input.title.trim() ? input.title : 'Untitled Story',
+    style_id: validStyleIds.includes(rawStyleId)
+      ? (rawStyleId as import('../types/studio').StyleId)
+      : undefined,
     skill_id:
       typeof input.skill_id === 'string' && input.skill_id.trim()
         ? input.skill_id.trim()
@@ -366,6 +372,17 @@ export function normalizeProject(raw: unknown): ProjectData {
       }
       if (typeof p.target_asset_id === 'string' && p.target_asset_id.trim()) {
         placement.target_asset_id = p.target_asset_id.trim();
+      }
+      if (typeof p.pose === 'string' && p.pose.trim()) {
+        placement.pose = p.pose.trim();
+      }
+      if (
+        p.mouth_state === 'closed' ||
+        p.mouth_state === 'small' ||
+        p.mouth_state === 'open' ||
+        p.mouth_state === 'wide'
+      ) {
+        placement.mouth_state = p.mouth_state;
       }
       return placement;
     };
