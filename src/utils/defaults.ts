@@ -18,6 +18,7 @@ export const STORAGE_KEYS = {
   AI: 'efv_ai_settings_v1',
   GEMINI_MODELS: 'efv_gemini_models_v1',
   VOICEOVER: 'efv_voiceover_settings_v1',
+  ELEVENLABS_VOICES: 'efv_elevenlabs_voices_v1',
   SKILLS: 'efv_custom_skills_v1',
 } as const;
 
@@ -616,6 +617,10 @@ export const DEFAULT_VOICEOVER_SETTINGS: import('../types/studio').VoiceoverSett
   openaiTtsModel: 'tts-1',
   openaiTtsVoice: 'alloy',
   openaiTtsKey: '',
+  elevenlabsKey: '',
+  elevenlabsModel: 'eleven_multilingual_v2',
+  elevenlabsVoiceId: 'JBFqnCBsd6RMkjVDRZzb',
+  elevenlabsVoiceName: 'George (Warm British Narrator)',
 };
 
 export const GEMINI_TTS_MODELS: ReadonlyArray<{ id: string; label: string }> = [
@@ -638,4 +643,20 @@ export const OPENAI_TTS_VOICES: ReadonlyArray<string> = [
   'onyx',
   'nova',
   'shimmer',
+];
+
+export const ELEVENLABS_TTS_MODELS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'eleven_multilingual_v2', label: 'eleven_multilingual_v2 (Default · Multilingual)' },
+  { id: 'eleven_flash_v2_5', label: 'eleven_flash_v2_5 (Ultra-Fast · Low Latency)' },
+  { id: 'eleven_turbo_v2_5', label: 'eleven_turbo_v2_5 (Fast · Balanced)' },
+  { id: 'eleven_v3', label: 'eleven_v3 (Expressive)' },
+];
+
+export const ELEVENLABS_PRESET_VOICES: ReadonlyArray<import('../types/studio').ElevenLabsVoiceOption> = [
+  { id: 'JBFqnCBsd6RMkjVDRZzb', name: 'George', label: 'George (Warm British Narrator)', category: 'premade' },
+  { id: '21m00Tcm4TlvDq8ikWAM', name: 'Rachel', label: 'Rachel (Calm Clear Narrator)', category: 'premade' },
+  { id: 'EXAVITQu4vr4xnSDxMaL', name: 'Sarah', label: 'Sarah (Soft Conversational)', category: 'premade' },
+  { id: 'pNInz6obpgDQGcFmaJgB', name: 'Adam', label: 'Adam (Deep Documentary)', category: 'premade' },
+  { id: 'onwK4e9ZLuTAKqWW03F9', name: 'Daniel', label: 'Daniel (Authoritative News)', category: 'premade' },
+  { id: 'TxGEqnHWrfWFTfGW9XjX', name: 'Josh', label: 'Josh (Young Energetic)', category: 'premade' },
 ];

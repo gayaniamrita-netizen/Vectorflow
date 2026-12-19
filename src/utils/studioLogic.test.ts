@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildElevenLabsTtsPayload,
   buildFullScriptText,
   buildStrictAIPrompt,
   chunkKineticCaptionPhrases,
@@ -29,6 +30,7 @@ import {
   normalizeBackdropSvgMarkup,
   normalizeProject,
   normalizeSvgMarkup,
+  parseElevenLabsVoicesList,
   parseGeminiModelsList,
   pcm16ToWavBytes,
   resolveBackgroundTheme,
@@ -740,4 +742,37 @@ test('buildStrictAIPrompt enforces explicit topic-matched backgrounds and custom
   assert.ok(systemPrompt.includes('graph_paper'));
   assert.ok(systemPrompt.includes('custom_background_svg'));
   assert.ok(systemPrompt.includes('Do NOT use "mountain_sky"'));
+});
+
+test('parseElevenLabsVoicesList filters invalid entries, dedupes, formats labels, and sorts', () => {
+  const parsed = parseElevenLabsVoicesList([
+    { voice_id: 'v2', name: 'Rachel', category: 'premade', labels: { accent: 'american', gender: 'female' } },
+    { voice_id: 'v2', name: 'Duplicate Rachel', category: 'premade' },
+    { voice_id: 'v1', name: 'Custom Host', category: 'cloned' },
+    { voice_id: '', name: 'Missing ID' },
+    { voice_id: 'v3', name: '   ' },
+    null,
+  ]);
+  assert.deepEqual(parsed, [
+    { id: 'v1', name: 'Custom Host', label: 'Custom Host (cloned)', category: 'cloned' },
+    { id: 'v2', name: 'Rachel', label: 'Rachel (american · female)', category: 'premade' },
+  ]);
+  assert.deepEqual(parseElevenLabsVoicesList(null), []);
+});
+
+test('buildElevenLabsTtsPayload sets model fallback and clamps speed to 0.7..1.2', () => {
+  const slow = buildElevenLabsTtsPayload('  Hello world  ', '', 0.4);
+  assert.deepEqual(slow, {
+    text: 'Hello world',
+    model_id: 'eleven_multilingual_v2',
+    voice_settings: {
+      stability: 0.5,
+      similarity_boost: 0.75,
+      speed: 0.7,
+    },
+  });
+
+  const fast = buildElevenLabsTtsPayload('Test', 'eleven_flash_v2_5', 1.8);
+  assert.equal(fast.model_id, 'eleven_flash_v2_5');
+  assert.equal(fast.voice_settings.speed, 1.2);
 });

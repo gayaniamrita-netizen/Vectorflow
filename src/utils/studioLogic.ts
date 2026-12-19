@@ -8,6 +8,7 @@ import type {
   CaptionStyleMode,
   DiagramOverlay,
   DiagramOverlayKind,
+  ElevenLabsVoiceOption,
   GeminiModelOption,
   Placement,
   PlacementAmbient,
@@ -1791,4 +1792,76 @@ export function filterVoicesByLanguage<T extends SimpleVoiceOption>(
     return { matched, hasExactMatch: true };
   }
   return { matched: voices, hasExactMatch: false };
+}
+
+interface RawElevenLabsVoice {
+  voice_id?: unknown;
+  name?: unknown;
+  category?: unknown;
+  labels?: Record<string, unknown>;
+}
+
+/**
+ * Parses and deduplicates the `voices` array returned by ElevenLabs GET /v1/voices.
+ */
+export function parseElevenLabsVoicesList(rawVoices: unknown): ElevenLabsVoiceOption[] {
+  if (!Array.isArray(rawVoices)) return [];
+  const seen = new Set<string>();
+  const parsed: ElevenLabsVoiceOption[] = [];
+
+  for (const item of rawVoices) {
+    if (!item || typeof item !== 'object') continue;
+    const v = item as RawElevenLabsVoice;
+    const id = typeof v.voice_id === 'string' ? v.voice_id.trim() : '';
+    const name = typeof v.name === 'string' ? v.name.trim() : '';
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+
+    const category = typeof v.category === 'string' ? v.category.trim() : undefined;
+    const details: string[] = [];
+    if (v.labels && typeof v.labels === 'object') {
+      const accent = typeof v.labels.accent === 'string' ? v.labels.accent.trim() : '';
+      const gender = typeof v.labels.gender === 'string' ? v.labels.gender.trim() : '';
+      if (accent) details.push(accent);
+      if (gender) details.push(gender);
+    }
+    if (details.length === 0 && category && category !== 'premade') {
+      details.push(category);
+    }
+    const label = details.length > 0 ? `${name} (${details.join(' · ')})` : name;
+    parsed.push({ id, name, label, category });
+  }
+
+  return parsed.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export interface ElevenLabsTtsPayload {
+  text: string;
+  model_id: string;
+  voice_settings: {
+    stability: number;
+    similarity_boost: number;
+    speed: number;
+  };
+}
+
+/**
+ * Builds the JSON request body for ElevenLabs POST /v1/text-to-speech/:voiceId.
+ * Clamps speed to the documented [0.7, 1.2] range so rate slider changes never fail validation.
+ */
+export function buildElevenLabsTtsPayload(
+  text: string,
+  modelId: string,
+  rate = 1.0,
+): ElevenLabsTtsPayload {
+  const cleanRate = Number.isFinite(Number(rate)) ? Number(rate) : 1.0;
+  return {
+    text: String(text || '').trim(),
+    model_id: (modelId || '').trim() || 'eleven_multilingual_v2',
+    voice_settings: {
+      stability: 0.5,
+      similarity_boost: 0.75,
+      speed: Math.round(clamp(cleanRate, 0.7, 1.2) * 100) / 100,
+    },
+  };
 }

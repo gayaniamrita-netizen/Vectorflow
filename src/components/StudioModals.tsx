@@ -15,6 +15,7 @@ import {
 import type {
   AIProvider,
   AISettings,
+  ElevenLabsVoiceOption,
   GeminiModelOption,
   ProjectData,
   SkillDefinition,
@@ -28,6 +29,8 @@ import {
   DEFAULT_PROJECT,
   DEFAULT_STYLE,
   DURATION_PRESETS,
+  ELEVENLABS_PRESET_VOICES,
+  ELEVENLABS_TTS_MODELS,
   GEMINI_TTS_MODELS,
   GEMINI_TTS_VOICES,
   OPENAI_TTS_VOICES,
@@ -41,6 +44,7 @@ import {
   formatTime,
   loadJsonStorage,
   normalizeStyle,
+  parseElevenLabsVoicesList,
   parseGeminiModelsList,
   saveJsonStorage,
 } from '../utils/studioLogic';
@@ -364,8 +368,79 @@ export function AIGeneratorModal({
     tone: 'neutral',
   });
   const [customGeminiModel, setCustomGeminiModel] = useState(false);
+  const [elevenlabsVoices, setElevenlabsVoices] = useState<ElevenLabsVoiceOption[]>(() => {
+    const cached = loadJsonStorage<ElevenLabsVoiceOption[]>(STORAGE_KEYS.ELEVENLABS_VOICES, []);
+    return Array.isArray(cached) && cached.length > 0 ? cached : [...ELEVENLABS_PRESET_VOICES];
+  });
+  const [elevenlabsVoicesSource, setElevenlabsVoicesSource] = useState<'preset' | 'live'>(() => {
+    const cached = loadJsonStorage<ElevenLabsVoiceOption[]>(STORAGE_KEYS.ELEVENLABS_VOICES, []);
+    return Array.isArray(cached) && cached.length > 0 ? 'live' : 'preset';
+  });
+  const [isLoadingElVoices, setIsLoadingElVoices] = useState(false);
+  const [elVoicesStatus, setElVoicesStatus] = useState<{
+    text: string;
+    tone: 'neutral' | 'ok' | 'err';
+  }>({ text: '', tone: 'neutral' });
 
   if (!open) return null;
+
+  const handleFetchElevenLabsVoices = async () => {
+    const key = (voiceoverSettings.elevenlabsKey || '').trim();
+    if (!key) {
+      setElVoicesStatus({
+        text: 'Enter your ElevenLabs API key first to load your account voices.',
+        tone: 'err',
+      });
+      return;
+    }
+
+    setIsLoadingElVoices(true);
+    setElVoicesStatus({ text: 'Loading voices from your ElevenLabs account...', tone: 'neutral' });
+
+    try {
+      const res = await fetch('https://api.elevenlabs.io/v1/voices', {
+        method: 'GET',
+        headers: { 'xi-api-key': key },
+      });
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          throw new Error('Invalid API key or missing voices_read permission.');
+        }
+        throw new Error(`HTTP ${res.status} while fetching voices.`);
+      }
+      const data = (await res.json()) as { voices?: unknown };
+      const parsed = parseElevenLabsVoicesList(data.voices);
+      if (parsed.length === 0) {
+        throw new Error('No voices were returned for this API key.');
+      }
+
+      setElevenlabsVoices(parsed);
+      setElevenlabsVoicesSource('live');
+      saveJsonStorage(STORAGE_KEYS.ELEVENLABS_VOICES, parsed);
+
+      const currentMatch = parsed.find((v) => v.id === voiceoverSettings.elevenlabsVoiceId);
+      if (currentMatch) {
+        onUpdateVoiceoverSettings({ elevenlabsVoiceName: currentMatch.label });
+      } else {
+        onUpdateVoiceoverSettings({
+          elevenlabsVoiceId: parsed[0].id,
+          elevenlabsVoiceName: parsed[0].label,
+        });
+      }
+
+      setElVoicesStatus({
+        text: `Loaded ${parsed.length} voices from your ElevenLabs account (cached offline).`,
+        tone: 'ok',
+      });
+    } catch (err) {
+      setElVoicesStatus({
+        text: `Could not load voices: ${(err as Error).message}`,
+        tone: 'err',
+      });
+    } finally {
+      setIsLoadingElVoices(false);
+    }
+  };
 
   const handleFetchGeminiModels = async () => {
     const key = aiSettings.geminiKey.trim();
@@ -997,6 +1072,7 @@ export function AIGeneratorModal({
                 >
                   <option value="browser">Browser Speech Only (Zero-API / Offline)</option>
                   <option value="gemini_tts">Gemini TTS (v1beta/interactions)</option>
+                  <option value="elevenlabs">ElevenLabs TTS (API Key)</option>
                   <option value="openai_tts">OpenAI-Compatible Speech (/audio/speech)</option>
                 </select>
               </div>
@@ -1123,6 +1199,134 @@ export function AIGeneratorModal({
                       ))}
                     </select>
                   </div>
+                </div>
+              )}
+
+              {voiceoverSettings.provider === 'elevenlabs' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="sm:col-span-2">
+                    <label htmlFor="elevenlabsKey" className="block text-[11px] text-slate-400 mb-1">
+                      ElevenLabs API Key (xi-api-key)
+                    </label>
+                    <input
+                      id="elevenlabsKey"
+                      data-testid="elevenlabs-api-key-input"
+                      type="password"
+                      placeholder="sk_... (saved locally in browser)"
+                      value={voiceoverSettings.elevenlabsKey}
+                      onChange={(e) =>
+                        onUpdateVoiceoverSettings({ elevenlabsKey: e.target.value.trim() })
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="elevenlabsModel" className="block text-[11px] text-slate-400 mb-1">
+                      Model
+                    </label>
+                    <select
+                      id="elevenlabsModel"
+                      data-testid="elevenlabs-model-select"
+                      value={voiceoverSettings.elevenlabsModel}
+                      onChange={(e) =>
+                        onUpdateVoiceoverSettings({ elevenlabsModel: e.target.value })
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    >
+                      {ELEVENLABS_TTS_MODELS.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label htmlFor="elevenlabsVoice" className="text-[11px] text-slate-400">
+                        Voice ({elevenlabsVoicesSource === 'live' ? 'Account' : 'Presets'})
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => void handleFetchElevenLabsVoices()}
+                        disabled={isLoadingElVoices}
+                        data-testid="elevenlabs-fetch-voices-btn"
+                        className="inline-flex items-center gap-1 text-[10px] font-medium text-indigo-300 hover:text-indigo-200 disabled:opacity-50 transition"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 ${isLoadingElVoices ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>{isLoadingElVoices ? 'Loading...' : 'Fetch Voices'}</span>
+                      </button>
+                    </div>
+                    <select
+                      id="elevenlabsVoice"
+                      data-testid="elevenlabs-voice-select"
+                      value={
+                        elevenlabsVoices.some((v) => v.id === voiceoverSettings.elevenlabsVoiceId)
+                          ? voiceoverSettings.elevenlabsVoiceId
+                          : '__custom__'
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === '__custom__') return;
+                        const match = elevenlabsVoices.find((v) => v.id === val);
+                        onUpdateVoiceoverSettings({
+                          elevenlabsVoiceId: val,
+                          elevenlabsVoiceName: match ? match.label : val,
+                        });
+                      }}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    >
+                      {elevenlabsVoices.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
+                        </option>
+                      ))}
+                      {!elevenlabsVoices.some((v) => v.id === voiceoverSettings.elevenlabsVoiceId) && (
+                        <option value="__custom__">
+                          Custom ID ({voiceoverSettings.elevenlabsVoiceId || 'unset'})
+                        </option>
+                      )}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label htmlFor="elevenlabsVoiceId" className="block text-[11px] text-slate-400 mb-1">
+                      Voice ID (select above or paste any custom/cloned ID)
+                    </label>
+                    <input
+                      id="elevenlabsVoiceId"
+                      data-testid="elevenlabs-voice-id-input"
+                      type="text"
+                      placeholder="e.g. JBFqnCBsd6RMkjVDRZzb"
+                      value={voiceoverSettings.elevenlabsVoiceId}
+                      onChange={(e) => {
+                        const id = e.target.value.trim();
+                        const match = elevenlabsVoices.find((v) => v.id === id);
+                        onUpdateVoiceoverSettings({
+                          elevenlabsVoiceId: id,
+                          elevenlabsVoiceName: match ? match.label : id || 'Custom Voice',
+                        });
+                      }}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  {elVoicesStatus.text && (
+                    <p
+                      className={`sm:col-span-2 text-[11px] ${
+                        elVoicesStatus.tone === 'ok'
+                          ? 'text-emerald-400'
+                          : elVoicesStatus.tone === 'err'
+                            ? 'text-rose-400'
+                            : 'text-indigo-300'
+                      }`}
+                    >
+                      {elVoicesStatus.text}
+                    </p>
+                  )}
+                  <p className="sm:col-span-2 text-[11px] text-slate-400">
+                    Calls ElevenLabs directly from your browser using MP3 output and applies the Voiceover panel speed slider (clamped 0.7×–1.2×).
+                  </p>
                 </div>
               )}
 

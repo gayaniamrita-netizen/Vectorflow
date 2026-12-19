@@ -323,7 +323,7 @@ export interface SceneAtTimeResult {
   duration: number;
 }
 
-export type VoiceoverProvider = 'browser' | 'gemini_tts' | 'openai_tts';
+export type VoiceoverProvider = 'browser' | 'gemini_tts' | 'openai_tts' | 'elevenlabs';
 
 export interface VoiceoverSettings {
   provider: VoiceoverProvider;
@@ -339,6 +339,17 @@ export interface VoiceoverSettings {
   openaiTtsModel: string;
   openaiTtsVoice: string;
   openaiTtsKey: string;
+  elevenlabsKey: string;
+  elevenlabsModel: string;
+  elevenlabsVoiceId: string;
+  elevenlabsVoiceName: string;
+}
+
+export interface ElevenLabsVoiceOption {
+  id: string;
+  name: string;
+  label: string;
+  category?: string;
 }
 
 export interface GeminiModelOption {

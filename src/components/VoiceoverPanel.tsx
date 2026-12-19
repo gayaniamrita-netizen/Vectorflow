@@ -13,6 +13,7 @@ import {
 import type { AISettings, SceneItem, TargetLanguage, VoiceoverSettings } from '../types/studio';
 import { TARGET_LANGUAGES } from '../utils/defaults';
 import {
+  buildElevenLabsTtsPayload,
   buildFullScriptText,
   extractAudioFromGeminiResponse,
   filterVoicesByLanguage,
@@ -168,7 +169,7 @@ export function VoiceoverPanel({
     const provider = voiceoverSettings.provider;
     if (provider === 'browser') {
       setGenStatus({
-        text: 'Select Gemini TTS or OpenAI-Compatible Speech in AI Settings first.',
+        text: 'Select Gemini TTS, ElevenLabs TTS, or OpenAI-Compatible Speech in AI Settings first.',
         tone: 'err',
       });
       return;
@@ -241,6 +242,56 @@ export function VoiceoverPanel({
           text: `Loaded ${fileName} into the timeline for playback & export.`,
           tone: 'ok',
         });
+      } else if (provider === 'elevenlabs') {
+        const key = (voiceoverSettings.elevenlabsKey || '').trim();
+        if (!key) {
+          throw new Error('Enter your ElevenLabs API key in AI Settings (Voiceover API section).');
+        }
+        const voiceId = (voiceoverSettings.elevenlabsVoiceId || '').trim();
+        if (!voiceId) {
+          throw new Error('Select a voice or enter an ElevenLabs Voice ID in AI Settings.');
+        }
+
+        const res = await fetch(
+          `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'xi-api-key': key,
+              Accept: 'audio/mpeg',
+            },
+            body: JSON.stringify(
+              buildElevenLabsTtsPayload(text, voiceoverSettings.elevenlabsModel, voiceoverSettings.rate),
+            ),
+          },
+        );
+        if (!res.ok) {
+          if (res.status === 401 || res.status === 403) {
+            throw new Error('ElevenLabs rejected the API key or permission (HTTP ' + res.status + '). Check your key in AI Settings.');
+          }
+          if (res.status === 404) {
+            throw new Error('ElevenLabs Voice ID not found (HTTP 404). Verify the Voice ID or click Fetch Voices.');
+          }
+          if (res.status === 429) {
+            throw new Error('ElevenLabs rate limit or character quota reached (HTTP 429).');
+          }
+          throw new Error(`ElevenLabs TTS request failed (HTTP ${res.status}).`);
+        }
+        const buffer = await res.arrayBuffer();
+        if (buffer.byteLength === 0) {
+          throw new Error('ElevenLabs returned empty audio data.');
+        }
+        const mimeType = res.headers.get('content-type') || 'audio/mpeg';
+        const fileName =
+          scope === 'scene'
+            ? `voiceover-scene-${selectedSceneIndex + 1}.mp3`
+            : 'voiceover-full-script.mp3';
+        await onLoadGeneratedAudio(buffer, fileName, mimeType);
+        setGenStatus({
+          text: `Loaded ${fileName} into the timeline for playback & export.`,
+          tone: 'ok',
+        });
       } else {
         const baseUrl = (voiceoverSettings.openaiTtsUrl || aiSettings.openaiUrl || 'https://api.openai.com/v1')
           .trim()
@@ -288,9 +339,11 @@ export function VoiceoverPanel({
   const providerLabel =
     voiceoverSettings.provider === 'gemini_tts'
       ? `Gemini TTS (${voiceoverSettings.geminiTtsVoice || 'Kore'})`
-      : voiceoverSettings.provider === 'openai_tts'
-        ? `OpenAI-Compatible (${voiceoverSettings.openaiTtsVoice || 'alloy'})`
-        : 'Browser Speech Only (Zero-API)';
+      : voiceoverSettings.provider === 'elevenlabs'
+        ? `ElevenLabs (${voiceoverSettings.elevenlabsVoiceName || voiceoverSettings.elevenlabsVoiceId || 'George'})`
+        : voiceoverSettings.provider === 'openai_tts'
+          ? `OpenAI-Compatible (${voiceoverSettings.openaiTtsVoice || 'alloy'})`
+          : 'Browser Speech Only (Zero-API)';
 
   const sceneNarrationReady = Boolean(activeScene?.narration?.trim());
   const fullScriptReady = Boolean(buildFullScriptText(scenes));
@@ -568,7 +621,7 @@ export function VoiceoverPanel({
 
           {voiceoverSettings.provider === 'browser' ? (
             <p className="text-[11px] text-slate-400">
-              Using zero-API local mode. To generate downloadable narration directly with Gemini TTS or an OpenAI-compatible speech endpoint, configure it in AI Settings.
+              Using zero-API local mode. To generate downloadable narration directly with Gemini TTS, ElevenLabs, or an OpenAI-compatible speech endpoint, configure it in AI Settings.
             </p>
           ) : (
             <div className="flex flex-wrap gap-2">
