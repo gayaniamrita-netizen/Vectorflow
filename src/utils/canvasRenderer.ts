@@ -1,4 +1,5 @@
 import type {
+  AssetVisualMeta,
   DiagramOverlay,
   LayeredAssetDefinition,
   ModularPartRole,
@@ -24,6 +25,8 @@ import {
   getEffectiveFontFamily,
   getLayerParallaxFactor,
   getSceneAtTime,
+  isAssetGeneratedByAI,
+  isAssetGroundedRole,
   isRasterOrUrlAsset,
   normalizeBackdropSvgMarkup,
   normalizeSvgMarkup,
@@ -415,6 +418,7 @@ interface DrawPlacementOptions {
   parallaxOffsetX?: number;
   parallaxOffsetY?: number;
   assetLayers?: Record<string, LayeredAssetDefinition>;
+  assetMeta?: Record<string, AssetVisualMeta>;
 }
 
 function drawPlacementAsset(
@@ -518,8 +522,15 @@ function drawPlacementAsset(
 
   const layerDef = p.asset_id ? options.assetLayers?.[p.asset_id] : undefined;
   const hasLayers = Boolean(layerDef && layerDef.parts && layerDef.parts.length > 0);
-  const useRig = !hasLayers && shouldUseArticulatedCharacterRig(p.asset_id, p.realism_mode);
   const cacheEntry = p.asset_id ? cache.get(p.asset_id) : undefined;
+  const meta = p.asset_id ? options.assetMeta?.[p.asset_id] : undefined;
+  const isAiAsset = isAssetGeneratedByAI(options.assetMeta, p.asset_id);
+  const isRasterAsset = Boolean(cacheEntry && isRasterOrUrlAsset(cacheEntry.svgMarkup));
+  const useRig =
+    !hasLayers &&
+    !isAiAsset &&
+    !isRasterAsset &&
+    shouldUseArticulatedCharacterRig(p.asset_id, p.realism_mode);
   const rigPerf: ActiveScriptPerformance = options.perf ?? {
     action: activeAction,
     expression: p.expression ?? (activeAction === 'cheer' ? 'excited' : activeAction === 'wave' ? 'happy' : 'neutral'),
@@ -557,13 +568,27 @@ function drawPlacementAsset(
   } else if (cacheEntry && cacheEntry.loaded) {
     const iw = cacheEntry.img.naturalWidth || 200;
     const ih = cacheEntry.img.naturalHeight || 200;
-    const aspect = iw > 0 && ih > 0 ? iw / ih : 1;
+    const aspect = meta?.aspectRatio && meta.aspectRatio > 0 ? meta.aspectRatio : iw > 0 && ih > 0 ? iw / ih : 1;
     const drawW = aspect >= 1 ? size : size * aspect;
     const drawH = aspect >= 1 ? size / aspect : size;
-    // Subtle secondary alive float for standalone props/badges so non-rigged icons never feel frozen
-    const secBobY = activeAction === 'static' || activeAction === 'fade_in' ? Math.sin(localTime * 2.2) * size * 0.012 : 0;
-    c.drawImage(cacheEntry.img, -drawW / 2, -drawH / 2 + secBobY, drawW, drawH);
-    if (depthEnabled && size > 24) {
+    const grounded = isAssetGroundedRole(meta?.role);
+    // Align grounded assets (people, buildings, vehicles, landmarks) to shared baseline y = +size*0.44
+    const drawY = grounded ? size * 0.44 - drawH : -drawH / 2;
+    const isAliveChar = meta?.role === 'character';
+    const breathe = isAliveChar ? 1 + Math.sin(localTime * 2.6) * 0.018 : 1;
+    const secBobY =
+      !grounded && (activeAction === 'static' || activeAction === 'fade_in')
+        ? Math.sin(localTime * 2.2) * size * 0.012
+        : 0;
+    c.save();
+    if (isAliveChar && grounded) {
+      c.translate(0, size * 0.44);
+      c.scale(1 / Math.sqrt(breathe), breathe);
+      c.translate(0, -size * 0.44);
+    }
+    c.drawImage(cacheEntry.img, -drawW / 2, drawY + secBobY, drawW, drawH);
+    c.restore();
+    if (depthEnabled && size > 24 && !isAiAsset) {
       draw25DSpecularAura(c, 0, secBobY, size, depthStrength * 0.72, options.camFocalX ?? 0.5);
     }
   } else if (p.asset_id) {
@@ -2087,6 +2112,7 @@ function renderTitleHook(
   localTime: number,
   duration: number,
   assetLayers?: Record<string, LayeredAssetDefinition>,
+  assetMeta?: Record<string, AssetVisualMeta>,
 ): void {
   const pal = style.palette;
   const enter = easeOutCubic(localTime / 0.45);
@@ -2132,6 +2158,7 @@ function renderTitleHook(
     drawPlacementAsset(c, W, H, style, cache, p, localTime, duration, null, {
       perf: resolveActiveScriptPerformance(p, idx, scene, localTime, duration),
       assetLayers,
+      assetMeta,
     }),
   );
   renderSceneLaserBeams(c, W, H, style, scene.placements, results, localTime);
@@ -2154,6 +2181,7 @@ function renderDiagramCallout(
   localTime: number,
   duration: number,
   assetLayers?: Record<string, LayeredAssetDefinition>,
+  assetMeta?: Record<string, AssetVisualMeta>,
 ): void {
   const pal = style.palette;
   const enter = easeOutCubic(localTime / 0.45);
@@ -2187,6 +2215,7 @@ function renderDiagramCallout(
     drawPlacementAsset(c, W, H, style, cache, p, localTime, duration, null, {
       perf: resolveActiveScriptPerformance(p, idx, scene, localTime, duration),
       assetLayers,
+      assetMeta,
     }),
   );
   renderSceneLaserBeams(c, W, H, style, placements, results, localTime);
@@ -2210,6 +2239,7 @@ function renderSplitComparison(
   localTime: number,
   duration: number,
   assetLayers?: Record<string, LayeredAssetDefinition>,
+  assetMeta?: Record<string, AssetVisualMeta>,
 ): void {
   const pal = style.palette;
   const enter = easeOutCubic(localTime / 0.5);
@@ -2308,6 +2338,7 @@ function renderSplitComparison(
     return drawPlacementAsset(c, W, H, style, cache, p, localTime, duration, override, {
       perf: resolveActiveScriptPerformance(p, idx, scene, localTime, duration),
       assetLayers,
+      assetMeta,
     });
   });
   renderSceneLaserBeams(c, W, H, style, scene.placements, results, localTime);
@@ -2339,6 +2370,7 @@ function renderStepTimeline(
   localTime: number,
   duration: number,
   assetLayers?: Record<string, LayeredAssetDefinition>,
+  assetMeta?: Record<string, AssetVisualMeta>,
 ): void {
   const pal = style.palette;
   const enter = easeOutCubic(localTime / 0.45);
@@ -2435,6 +2467,7 @@ function renderStepTimeline(
     drawPlacementAsset(c, W, H, style, cache, p, localTime, duration, null, {
       perf: resolveActiveScriptPerformance(p, idx, scene, localTime, duration),
       assetLayers,
+      assetMeta,
     }),
   );
   renderSceneLaserBeams(c, W, H, style, scene.placements, results, localTime);
@@ -2450,6 +2483,7 @@ function renderMetricCounter(
   localTime: number,
   duration: number,
   assetLayers?: Record<string, LayeredAssetDefinition>,
+  assetMeta?: Record<string, AssetVisualMeta>,
 ): void {
   const pal = style.palette;
   const enter = easeOutCubic(localTime / 0.45);
@@ -2459,6 +2493,7 @@ function renderMetricCounter(
     drawPlacementAsset(c, W, H, style, cache, p, localTime, duration, null, {
       perf: resolveActiveScriptPerformance(p, idx, scene, localTime, duration),
       assetLayers,
+      assetMeta,
     }),
   );
   renderSceneLaserBeams(c, W, H, style, scene.placements, results, localTime);
@@ -3230,6 +3265,7 @@ function renderStoryBeatWorld(
   isLightBg = false,
   cam?: { translateX: number; translateY: number; focalX: number },
   assetLayers?: Record<string, LayeredAssetDefinition>,
+  assetMeta?: Record<string, AssetVisualMeta>,
 ): void {
   const layerOrder = { background: 0, midground: 1, foreground: 2 };
   const indexed = scene.placements.map((p, idx) => ({ p, idx }));
@@ -3262,6 +3298,7 @@ function renderStoryBeatWorld(
         parallaxOffsetX,
         parallaxOffsetY,
         assetLayers,
+        assetMeta,
       },
     );
   }
@@ -3358,6 +3395,7 @@ function renderSingleSceneVisual(
   duration: number,
   isDiagramStyle = false,
   assetLayers?: Record<string, LayeredAssetDefinition>,
+  assetMeta?: Record<string, AssetVisualMeta>,
 ): void {
   const styleId: StyleId = isDiagramStyle ? 'diagram_explainer' : 'clean_vector';
   const bgState = resolveActiveBackgroundCue(scene, localTime, duration, styleId);
@@ -3448,27 +3486,27 @@ function renderSingleSceneVisual(
 
   switch (scene.template) {
     case 'story_beat':
-      renderStoryBeatWorld(ctx, W, H, style, svgCache, scene, localTime, duration, isLightBg, cam, assetLayers);
+      renderStoryBeatWorld(ctx, W, H, style, svgCache, scene, localTime, duration, isLightBg, cam, assetLayers, assetMeta);
       break;
     case 'diagram_callout':
-      renderDiagramCallout(ctx, W, H, style, svgCache, scene, localTime, duration, assetLayers);
+      renderDiagramCallout(ctx, W, H, style, svgCache, scene, localTime, duration, assetLayers, assetMeta);
       renderDiagramOverlays(ctx, W, H, style, scene.overlays, localTime, isLightBg);
       break;
     case 'split_comparison':
-      renderSplitComparison(ctx, W, H, style, svgCache, scene, localTime, duration, assetLayers);
+      renderSplitComparison(ctx, W, H, style, svgCache, scene, localTime, duration, assetLayers, assetMeta);
       renderDiagramOverlays(ctx, W, H, style, scene.overlays, localTime, isLightBg);
       break;
     case 'step_timeline':
-      renderStepTimeline(ctx, W, H, style, svgCache, scene, localTime, duration, assetLayers);
+      renderStepTimeline(ctx, W, H, style, svgCache, scene, localTime, duration, assetLayers, assetMeta);
       renderDiagramOverlays(ctx, W, H, style, scene.overlays, localTime, isLightBg);
       break;
     case 'metric_counter':
-      renderMetricCounter(ctx, W, H, style, svgCache, scene, localTime, duration, assetLayers);
+      renderMetricCounter(ctx, W, H, style, svgCache, scene, localTime, duration, assetLayers, assetMeta);
       renderDiagramOverlays(ctx, W, H, style, scene.overlays, localTime, isLightBg);
       break;
     case 'title_hook':
     default:
-      renderTitleHook(ctx, W, H, style, svgCache, scene, localTime, duration, assetLayers);
+      renderTitleHook(ctx, W, H, style, svgCache, scene, localTime, duration, assetLayers, assetMeta);
       renderDiagramOverlays(ctx, W, H, style, scene.overlays, localTime, isLightBg);
       break;
   }
@@ -3902,6 +3940,7 @@ const cleanVectorPlugin: RenderStylePlugin = {
       rc.duration,
       false,
       rc.project.asset_layers,
+      rc.project.asset_meta,
     );
     renderPaletteMoodWash(rc.ctx, rc.W, rc.H, rc.scene.palette_mood);
     renderWeatherLayer(rc.ctx, rc.W, rc.H, rc.scene.weather, rc.localTime);
@@ -3951,6 +3990,7 @@ const diagramExplainerPlugin: RenderStylePlugin = {
       rc.duration,
       true,
       rc.project.asset_layers,
+      rc.project.asset_meta,
     );
     renderPaletteMoodWash(rc.ctx, rc.W, rc.H, rc.scene.palette_mood);
     renderWeatherLayer(rc.ctx, rc.W, rc.H, rc.scene.weather, rc.localTime);

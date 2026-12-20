@@ -5,6 +5,7 @@ import {
   Film,
   FolderPlus,
   Layers,
+  Loader2,
   MoreHorizontal,
   Music,
   Palette,
@@ -22,6 +23,7 @@ import {
 import type {
   AISettings,
   AssetSFXOverride,
+  AssetVisualMeta,
   DirectorId,
   DirectorReport,
   LayeredAssetDefinition,
@@ -55,8 +57,15 @@ import {
   matchScenesToAudioDuration,
   normalizeProject,
   normalizeStyle,
+  rebalanceScenePlacementScales,
   saveJsonStorage,
 } from './utils/studioLogic';
+import {
+  buildAssetMetaFromResponse,
+  generateIllustratedAssetWithAI,
+  generateIllustratedBackgroundWithAI,
+  planProjectVisualsWithAI,
+} from './utils/aiIllustrator';
 import { BUILTIN_SKILLS, generateSkillOfflineProject } from './utils/skills';
 import {
   createIdleDirectorReports,
@@ -162,6 +171,8 @@ export default function App() {
     createIdleDirectorReports(),
   );
   const [isSyncingAudio, setIsSyncingAudio] = useState(false);
+  const [isIllustratingProject, setIsIllustratingProject] = useState(false);
+  const [illustrateStatusText, setIllustrateStatusText] = useState('');
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0.65);
@@ -753,6 +764,152 @@ export default function App() {
     });
   }, []);
 
+  const handleUpdateAssetWithMeta = useCallback((key: string, svg: string, meta: AssetVisualMeta) => {
+    setProjectData((prev) => {
+      const nextMeta = { ...(prev.asset_meta || {}), [key]: meta };
+      const nextLayers = { ...(prev.asset_layers || {}) };
+      if (meta.generatedBy === 'ai_svg' || meta.generatedBy === 'ai_png') {
+        delete nextLayers[key];
+      }
+      const next: ProjectData = {
+        ...prev,
+        assets: { ...prev.assets, [key]: svg },
+        asset_meta: nextMeta,
+        asset_layers: Object.keys(nextLayers).length > 0 ? nextLayers : undefined,
+      };
+      projectRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const handleUpdateAssetMeta = useCallback((key: string, meta: AssetVisualMeta) => {
+    setProjectData((prev) => {
+      const next: ProjectData = {
+        ...prev,
+        asset_meta: { ...(prev.asset_meta || {}), [key]: meta },
+      };
+      projectRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const handleIllustrateProjectWithAI = useCallback(async () => {
+    if (isIllustratingProject) return;
+    const snapshot = projectRef.current;
+    const activeStyleId = styleIdRef.current;
+    const activeFormat: VideoFormat = snapshot.format === 'long' ? 'long' : 'short';
+    const existingKeys = Object.keys(snapshot.assets);
+    if (existingKeys.length === 0 && snapshot.scenes.length === 0) return;
+
+    setToastError('');
+    setIsIllustratingProject(true);
+    setIllustrateStatusText('Planning cohesive art direction & real-world scales...');
+    try {
+      const plan = await planProjectVisualsWithAI({
+        title: snapshot.title,
+        styleId: activeStyleId,
+        format: activeFormat,
+        existingAssets: existingKeys,
+        scenes: snapshot.scenes.map((sc) => ({
+          id: sc.id,
+          heading: sc.heading,
+          narration: sc.narration,
+          placements: sc.placements,
+        })),
+      });
+
+      const nextAssets = { ...snapshot.assets };
+      const nextMeta: Record<string, AssetVisualMeta> = { ...(snapshot.asset_meta || {}) };
+      const nextLayers = { ...(snapshot.asset_layers || {}) };
+
+      const assetsToGenerate =
+        plan.assets.length > 0
+          ? plan.assets
+          : existingKeys.map((id) => ({
+              id,
+              role: nextMeta[id]?.role ?? ('prop' as const),
+              realHeightMeters: nextMeta[id]?.realHeightMeters ?? 1.0,
+              baseScale: nextMeta[id]?.baseScale ?? 0.9,
+              viewBox: nextMeta[id]?.viewBox ?? '0 0 200 200',
+              visualPrompt: nextMeta[id]?.prompt ?? id.replace(/[_-]+/g, ' '),
+            }));
+
+      for (let i = 0; i < assetsToGenerate.length; i++) {
+        const spec = assetsToGenerate[i];
+        setIllustrateStatusText(
+          `Illustrating asset ${i + 1}/${assetsToGenerate.length}: ${spec.id}...`,
+        );
+        const generated = await generateIllustratedAssetWithAI({
+          assetId: spec.id,
+          prompt: spec.visualPrompt,
+          role: spec.role,
+          styleId: activeStyleId,
+          paletteNotes: plan.paletteNotes,
+          contextText: snapshot.title,
+        });
+        nextAssets[spec.id] = generated.svg;
+        nextMeta[spec.id] = {
+          ...buildAssetMetaFromResponse(generated, spec.visualPrompt),
+          realHeightMeters: spec.realHeightMeters || generated.realHeightMeters,
+        };
+        delete nextLayers[spec.id];
+      }
+
+      const bgPromptMap = new Map(plan.scenes.map((s) => [s.id, s.backgroundPrompt]));
+      const nextScenes: SceneItem[] = [];
+      for (let i = 0; i < snapshot.scenes.length; i++) {
+        const sc = snapshot.scenes[i];
+        setIllustrateStatusText(
+          `Illustrating background ${i + 1}/${snapshot.scenes.length}: Scene ${i + 1}...`,
+        );
+        const bgRes = await generateIllustratedBackgroundWithAI({
+          heading: sc.heading,
+          narration: sc.narration,
+          prompt: bgPromptMap.get(sc.id),
+          styleId: activeStyleId,
+          format: activeFormat,
+          paletteNotes: plan.paletteNotes,
+          theme: sc.background_theme,
+        });
+        const rebalanced = rebalanceScenePlacementScales(
+          {
+            ...sc,
+            custom_background_svg: bgRes.svg,
+            background_image_url: undefined,
+          },
+          nextMeta,
+          activeFormat,
+        );
+        nextScenes.push(rebalanced);
+      }
+
+      const nextProject: ProjectData = {
+        ...snapshot,
+        ai_palette_notes: plan.paletteNotes || snapshot.ai_palette_notes,
+        assets: nextAssets,
+        asset_meta: nextMeta,
+        asset_layers: Object.keys(nextLayers).length > 0 ? nextLayers : undefined,
+        scenes: nextScenes,
+      };
+      projectRef.current = nextProject;
+      setProjectData(nextProject);
+      syncSvgCache(
+        svgCacheRef.current,
+        nextProject.assets,
+        () => drawNow(timeRef.current),
+        nextProject.scenes,
+        nextProject.asset_layers,
+      );
+      drawNow(timeRef.current);
+      setIllustrateStatusText('');
+    } catch (err) {
+      setToastError(err instanceof Error ? err.message : 'AI illustration failed.');
+      setIllustrateStatusText('');
+    } finally {
+      setIsIllustratingProject(false);
+    }
+  }, [drawNow, isIllustratingProject]);
+
   const handleUpdateAssetLayers = useCallback((key: string, def: LayeredAssetDefinition | null) => {
     setProjectData((prev) => {
       const nextLayers = { ...(prev.asset_layers || {}) };
@@ -782,9 +939,12 @@ export default function App() {
           delete nextAssets[key];
           const nextLayers = { ...(prev.asset_layers || {}) };
           delete nextLayers[key];
+          const nextMeta = { ...(prev.asset_meta || {}) };
+          delete nextMeta[key];
           const next = {
             ...prev,
             assets: nextAssets,
+            asset_meta: Object.keys(nextMeta).length > 0 ? nextMeta : undefined,
             asset_layers: Object.keys(nextLayers).length > 0 ? nextLayers : undefined,
           };
           projectRef.current = next;
@@ -1547,7 +1707,39 @@ export default function App() {
                 );
               })}
             </div>
+
+            <button
+              type="button"
+              data-testid="ai-illustrate-project-btn"
+              disabled={isIllustratingProject || projectData.scenes.length === 0}
+              onClick={() => void handleIllustrateProjectWithAI()}
+              title="Generate cohesive AI-illustrated SVGs for all assets (with matched real-world sizes) and every scene background"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 disabled:opacity-45 text-[11px] font-semibold text-white transition whitespace-nowrap shrink-0"
+            >
+              {isIllustratingProject ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                  <span>Illustrating...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>AI Illustrate</span>
+                </>
+              )}
+            </button>
           </div>
+
+          {illustrateStatusText && (
+            <div
+              role="status"
+              data-testid="ai-illustrate-status"
+              className="shrink-0 bg-emerald-950/70 border-b border-emerald-700/60 px-3 py-1.5 flex items-center gap-2 text-[11px] text-emerald-200"
+            >
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-emerald-400" aria-hidden="true" />
+              <span className="truncate">{illustrateStatusText}</span>
+            </div>
+          )}
 
           <div className="flex-1 min-h-0 w-full flex items-center justify-center p-3 lg:p-5 overflow-hidden">
             <canvas
@@ -1870,6 +2062,10 @@ export default function App() {
                 scene={activeScene}
                 sceneIndex={selectedSceneIndex}
                 assetKeys={assetKeys}
+                assetMeta={projectData.asset_meta}
+                styleId={styleId}
+                format={projectData.format || 'short'}
+                paletteNotes={projectData.ai_palette_notes}
                 onUpdateScene={handleUpdateScene}
               />
             </div>
@@ -1918,13 +2114,22 @@ export default function App() {
             >
               <AssetsInspectorPanel
                 assets={projectData.assets}
+                assetMeta={projectData.asset_meta}
                 selectedAssetKey={selectedAssetKey}
                 sfxAssetOverrides={projectData.sfx_asset_overrides}
                 assetLayers={projectData.asset_layers}
                 aiSettings={aiSettings}
+                styleId={styleId}
+                format={projectData.format || 'short'}
+                paletteNotes={projectData.ai_palette_notes}
+                projectTitle={projectData.title}
+                isBatchIllustrating={isIllustratingProject}
                 onSelectAsset={setSelectedAssetKey}
                 onCreateAsset={handleCreateAsset}
                 onUpdateAsset={handleUpdateAsset}
+                onUpdateAssetWithMeta={handleUpdateAssetWithMeta}
+                onUpdateAssetMeta={handleUpdateAssetMeta}
+                onIllustrateAllAssets={() => void handleIllustrateProjectWithAI()}
                 onRequestDeleteAsset={handleRequestDeleteAsset}
                 onUpdateAssetLayers={handleUpdateAssetLayers}
                 onUpdateAssetSFX={(key: string, patch: AssetSFXOverride) => {

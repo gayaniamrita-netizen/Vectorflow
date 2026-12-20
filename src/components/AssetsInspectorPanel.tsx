@@ -1,15 +1,29 @@
-import { useMemo, useState } from 'react';
-import { Layers, Play, Plus, Sparkles, Trash2, Upload, Volume2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Layers, Loader2, Play, Plus, Sparkles, Trash2, Upload, Volume2 } from 'lucide-react';
 import type {
   AISettings,
   AssetSFXOverride,
+  AssetSemanticRole,
+  AssetVisualMeta,
   LayeredAssetDefinition,
   LayeredAssetPart,
   ModularPartRole,
   SFXCategory,
+  StyleId,
+  VideoFormat,
 } from '../types/studio';
 import { DEFAULT_MODULAR_CHARACTER_LAYERS } from '../utils/defaults';
-import { isRasterOrUrlAsset, normalizeSvgMarkup } from '../utils/studioLogic';
+import {
+  ASSET_ROLE_SPECS,
+  computeMatchedAssetScale,
+  inferAssetSemanticRole,
+  isRasterOrUrlAsset,
+  normalizeSvgMarkup,
+} from '../utils/studioLogic';
+import {
+  buildAssetMetaFromResponse,
+  generateIllustratedAssetWithAI,
+} from '../utils/aiIllustrator';
 import {
   classifySVGAsset,
   generateSFXParamsWithAI,
@@ -18,13 +32,22 @@ import {
 
 interface AssetsInspectorPanelProps {
   assets: Record<string, string>;
+  assetMeta?: Record<string, AssetVisualMeta>;
   selectedAssetKey: string | null;
   sfxAssetOverrides?: Record<string, AssetSFXOverride>;
   assetLayers?: Record<string, LayeredAssetDefinition>;
   aiSettings?: AISettings;
+  styleId?: StyleId;
+  format?: VideoFormat;
+  paletteNotes?: string;
+  projectTitle?: string;
+  isBatchIllustrating?: boolean;
   onSelectAsset: (key: string) => void;
   onCreateAsset: (id: string) => void;
   onUpdateAsset: (key: string, svg: string) => void;
+  onUpdateAssetWithMeta?: (key: string, svg: string, meta: AssetVisualMeta) => void;
+  onUpdateAssetMeta?: (key: string, meta: AssetVisualMeta) => void;
+  onIllustrateAllAssets?: () => void;
   onRequestDeleteAsset: (key: string) => void;
   onUpdateAssetSFX?: (key: string, patch: AssetSFXOverride) => void;
   onUpdateAssetLayers?: (key: string, def: LayeredAssetDefinition | null) => void;
@@ -84,13 +107,22 @@ async function readAssetFileToSource(file: File): Promise<{ src: string; format:
 
 export function AssetsInspectorPanel({
   assets,
+  assetMeta,
   selectedAssetKey,
   sfxAssetOverrides,
   assetLayers,
   aiSettings,
+  styleId = 'clean_vector',
+  format = 'short',
+  paletteNotes,
+  projectTitle,
+  isBatchIllustrating = false,
   onSelectAsset,
   onCreateAsset,
   onUpdateAsset,
+  onUpdateAssetWithMeta,
+  onUpdateAssetMeta,
+  onIllustrateAllAssets,
   onRequestDeleteAsset,
   onUpdateAssetSFX,
   onUpdateAssetLayers,
@@ -103,6 +135,51 @@ export function AssetsInspectorPanel({
   const [mappingPrompt, setMappingPrompt] = useState(false);
   const [promptSourceNote, setPromptSourceNote] = useState('');
   const [newPartRole, setNewPartRole] = useState<ModularPartRole>('prop');
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiRole, setAiRole] = useState<AssetSemanticRole>('prop');
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [aiSuccess, setAiSuccess] = useState('');
+
+  useEffect(() => {
+    if (!activeKey) return;
+    const meta = assetMeta?.[activeKey];
+    setAiRole(meta?.role ?? inferAssetSemanticRole(activeKey));
+    setAiPrompt(meta?.prompt ?? activeKey.replace(/[_-]+/g, ' '));
+    setAiError('');
+    setAiSuccess('');
+  }, [activeKey, assetMeta]);
+
+  const handleGenerateAssetAI = async () => {
+    if (!activeKey) return;
+    setAiGenerating(true);
+    setAiError('');
+    setAiSuccess('');
+    try {
+      const promptToUse = aiPrompt.trim() || activeKey.replace(/[_-]+/g, ' ');
+      const res = await generateIllustratedAssetWithAI({
+        assetId: activeKey,
+        prompt: promptToUse,
+        role: aiRole,
+        styleId,
+        paletteNotes,
+        contextText: projectTitle,
+      });
+      const nextMeta = buildAssetMetaFromResponse(res, promptToUse);
+      if (onUpdateAssetWithMeta) {
+        onUpdateAssetWithMeta(activeKey, res.svg, nextMeta);
+      } else {
+        onUpdateAsset(activeKey, res.svg);
+      }
+      setAiSuccess(
+        `AI SVG ready (${res.viewBox}, ${res.realHeightMeters}m scale reference).`,
+      );
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Failed to generate AI SVG asset.');
+    } finally {
+      setAiGenerating(false);
+    }
+  };
 
   const thumbnails = useMemo(() => {
     const map: Record<string, string> = {};
@@ -248,6 +325,8 @@ export function AssetsInspectorPanel({
         <div className="grid grid-cols-3 gap-2">
           {keys.map((k) => {
             const isActive = k === activeKey;
+            const meta = assetMeta?.[k];
+            const isAi = meta?.generatedBy === 'ai_svg' || meta?.generatedBy === 'ai_png';
             return (
               <button
                 key={k}
@@ -258,13 +337,18 @@ export function AssetsInspectorPanel({
                 }}
                 aria-current={isActive ? 'true' : undefined}
                 aria-label={`Select SVG asset ${k}`}
-                title={k}
-                className={`p-2 rounded-xl border text-center transition flex flex-col items-center gap-1.5 ${
+                title={meta?.role ? `${k} (${meta.role})` : k}
+                className={`p-2 rounded-xl border text-center transition flex flex-col items-center gap-1.5 relative ${
                   isActive
                     ? 'bg-indigo-950/50 border-indigo-500'
                     : 'bg-slate-950 border-slate-800 hover:border-slate-700'
                 }`}
               >
+                {isAi && (
+                  <span className="absolute top-1 right-1 px-1 rounded bg-emerald-500/20 border border-emerald-500/40 text-[8.5px] font-bold text-emerald-300 leading-tight">
+                    AI
+                  </span>
+                )}
                 <div className="w-12 h-12 flex items-center justify-center overflow-hidden">
                   {thumbnails[k] ? (
                     <img
@@ -328,6 +412,108 @@ export function AssetsInspectorPanel({
                 }}
               />
             </label>
+          </div>
+
+          {/* AI Illustrated SVG Generator & Real-World Relative Sizing */}
+          <div
+            data-testid="asset-ai-generator-panel"
+            className="rounded-xl border border-emerald-500/35 bg-slate-950/90 p-3 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                  AI Illustrated SVG
+                </span>
+              </div>
+              <span className="text-[10px] font-mono text-slate-400 tabular-nums">
+                ~{ASSET_ROLE_SPECS[aiRole].realHeightMeters}m · {computeMatchedAssetScale(aiRole, ASSET_ROLE_SPECS[aiRole].realHeightMeters, format).toFixed(2)}×
+              </span>
+            </div>
+
+            <div>
+              <label htmlFor="assetAiRoleSelect" className="block text-[10.5px] text-slate-400 mb-1">
+                Object Type &amp; Relative Scale
+              </label>
+              <select
+                id="assetAiRoleSelect"
+                data-testid="asset-ai-role-select"
+                value={aiRole}
+                onChange={(e) => {
+                  const nextRole = e.target.value as AssetSemanticRole;
+                  setAiRole(nextRole);
+                  if (activeKey && onUpdateAssetMeta) {
+                    const spec = ASSET_ROLE_SPECS[nextRole];
+                    onUpdateAssetMeta(activeKey, {
+                      ...(assetMeta?.[activeKey] || { role: nextRole }),
+                      role: nextRole,
+                      realHeightMeters: spec.realHeightMeters,
+                      baseScale: spec.baseScale,
+                      viewBox: spec.viewBox,
+                    });
+                  }
+                }}
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+              >
+                {(Object.keys(ASSET_ROLE_SPECS) as AssetSemanticRole[]).map((roleKey) => (
+                  <option key={roleKey} value={roleKey}>
+                    {ASSET_ROLE_SPECS[roleKey].label} (~{ASSET_ROLE_SPECS[roleKey].realHeightMeters}m)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="assetAiPromptInput" className="block text-[10.5px] text-slate-400 mb-1">
+                Illustration Description
+              </label>
+              <textarea
+                id="assetAiPromptInput"
+                data-testid="asset-ai-prompt-input"
+                rows={2}
+                value={aiPrompt}
+                onChange={(e) => setAiPrompt(e.target.value)}
+                placeholder="e.g., Civil engineer wearing navy vest and white helmet holding blueprints"
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white leading-snug focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="generate-asset-ai-btn"
+                disabled={aiGenerating || isBatchIllustrating}
+                onClick={() => void handleGenerateAssetAI()}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-xs font-semibold text-white transition"
+              >
+                {aiGenerating ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    <span>Illustrating...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Illustrate with AI</span>
+                  </>
+                )}
+              </button>
+              {onIllustrateAllAssets && (
+                <button
+                  type="button"
+                  data-testid="illustrate-all-assets-btn"
+                  disabled={aiGenerating || isBatchIllustrating || keys.length === 0}
+                  onClick={onIllustrateAllAssets}
+                  title="Generate cohesive AI illustrations for all assets and backgrounds"
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-45 border border-slate-700 text-[11px] font-medium text-emerald-200 whitespace-nowrap transition"
+                >
+                  All
+                </button>
+              )}
+            </div>
+
+            {aiError && <p className="text-[11px] text-rose-400 leading-snug">{aiError}</p>}
+            {aiSuccess && <p className="text-[11px] text-emerald-300 leading-snug">{aiSuccess}</p>}
           </div>
 
           {/* Per-Asset Procedural SFX & AI Sound Prompt Panel */}

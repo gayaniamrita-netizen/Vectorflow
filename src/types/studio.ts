@@ -450,6 +450,25 @@ export interface LayeredAssetDefinition {
   baseStrokeWidth?: number;
 }
 
+export type AssetSemanticRole =
+  | 'character'
+  | 'building'
+  | 'landmark'
+  | 'vehicle'
+  | 'machine'
+  | 'prop'
+  | 'icon';
+
+export interface AssetVisualMeta {
+  role: AssetSemanticRole;
+  realHeightMeters?: number;
+  baseScale?: number;
+  aspectRatio?: number;
+  viewBox?: string;
+  prompt?: string;
+  generatedBy?: 'ai_svg' | 'ai_png' | 'custom' | 'builtin';
+}
+
 export interface ProjectData {
   title: string;
   target_duration_sec?: number;
@@ -459,11 +478,13 @@ export interface ProjectData {
   paper_grain?: boolean;
   wpm?: number;
   custom_prompt?: string;
+  ai_palette_notes?: string;
   sfx_auto_generate?: boolean;
   sfx_master_volume?: number;
   sfx_muted?: boolean;
   sfx_asset_overrides?: Record<string, AssetSFXOverride>;
   assets: Record<string, string>;
+  asset_meta?: Record<string, AssetVisualMeta>;
   asset_layers?: Record<string, LayeredAssetDefinition>;
   scenes: SceneItem[];
 }

@@ -2,6 +2,8 @@ import type {
   AnimationType,
   AssetActionCue,
   AssetCategory,
+  AssetSemanticRole,
+  AssetVisualMeta,
   BackgroundCue,
   BackgroundTheme,
   CameraEase,
@@ -36,6 +38,7 @@ import type {
   TargetLanguage,
   TemplateType,
   TransitionType,
+  VideoFormat,
   WordTiming,
   AssetSFXOverride,
   SFXCategory,
@@ -151,13 +154,33 @@ export function normalizeSvgMarkup(rawSvg: string, width = 400, height = 400): s
     return String(rawSvg).trim();
   }
   let content = sanitizeSvgContent(rawSvg);
+  let viewBox = '0 0 200 200';
+  let outW = width;
+  let outH = height;
   if (/^<svg[\s>]/i.test(content)) {
+    const openMatch = content.match(/^<svg([^>]*)>/i);
+    const vbMatch = openMatch?.[1]?.match(/\bviewBox\s*=\s*["']([^"']+)["']/i);
+    if (vbMatch && vbMatch[1]) {
+      const candidate = vbMatch[1].trim();
+      const parts = candidate.split(/[\s,]+/).map(Number);
+      if (parts.length === 4 && Number.isFinite(parts[2]) && Number.isFinite(parts[3]) && parts[2] > 0 && parts[3] > 0) {
+        viewBox = candidate;
+        const aspect = parts[2] / parts[3];
+        if (aspect >= 1) {
+          outW = width;
+          outH = Math.max(1, Math.round(height / aspect));
+        } else {
+          outH = height;
+          outW = Math.max(1, Math.round(width * aspect));
+        }
+      }
+    }
     const innerMatch = content.match(/^<svg[^>]*>([\s\S]*)<\/svg>$/i);
     if (innerMatch) {
       content = innerMatch[1];
     }
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="${width}" height="${height}">${content}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" width="${outW}" height="${outH}">${content}</svg>`;
 }
 
 /**
@@ -1128,7 +1151,243 @@ export function normalizeProject(raw: unknown): ProjectData {
     }
   }
 
+  if (typeof input.ai_palette_notes === 'string' && input.ai_palette_notes.trim()) {
+    proj.ai_palette_notes = input.ai_palette_notes.trim().slice(0, 600);
+  }
+
+  if (input.asset_meta && typeof input.asset_meta === 'object') {
+    const validRoles: ReadonlyArray<AssetSemanticRole> = [
+      'character',
+      'building',
+      'landmark',
+      'vehicle',
+      'machine',
+      'prop',
+      'icon',
+    ];
+    const cleanMeta: Record<string, AssetVisualMeta> = {};
+    for (const [k, rawMeta] of Object.entries(input.asset_meta as Record<string, unknown>)) {
+      if (!rawMeta || typeof rawMeta !== 'object') continue;
+      const m = rawMeta as Record<string, unknown>;
+      const role =
+        typeof m.role === 'string' && (validRoles as readonly string[]).includes(m.role)
+          ? (m.role as AssetSemanticRole)
+          : inferAssetSemanticRole(k);
+      const entry: AssetVisualMeta = { role };
+      if (Number.isFinite(Number(m.realHeightMeters)) && Number(m.realHeightMeters) > 0) {
+        entry.realHeightMeters = clamp(Number(m.realHeightMeters), 0.1, 500);
+      }
+      if (Number.isFinite(Number(m.baseScale)) && Number(m.baseScale) > 0) {
+        entry.baseScale = clamp(Number(m.baseScale), 0.2, 3.0);
+      }
+      if (Number.isFinite(Number(m.aspectRatio)) && Number(m.aspectRatio) > 0) {
+        entry.aspectRatio = clamp(Number(m.aspectRatio), 0.2, 5.0);
+      }
+      if (typeof m.viewBox === 'string' && m.viewBox.trim()) {
+        entry.viewBox = m.viewBox.trim();
+      }
+      if (typeof m.prompt === 'string' && m.prompt.trim()) {
+        entry.prompt = m.prompt.trim().slice(0, 800);
+      }
+      if (
+        m.generatedBy === 'ai_svg' ||
+        m.generatedBy === 'ai_png' ||
+        m.generatedBy === 'custom' ||
+        m.generatedBy === 'builtin'
+      ) {
+        entry.generatedBy = m.generatedBy;
+      }
+      cleanMeta[k] = entry;
+    }
+    if (Object.keys(cleanMeta).length > 0) {
+      proj.asset_meta = cleanMeta;
+    }
+  }
+
   return proj;
+}
+
+export const ASSET_ROLE_SPECS: Record<
+  AssetSemanticRole,
+  { label: string; realHeightMeters: number; baseScale: number; grounded: boolean; viewBox: string }
+> = {
+  character: {
+    label: 'Person / Character',
+    realHeightMeters: 1.7,
+    baseScale: 0.92,
+    grounded: true,
+    viewBox: '0 0 220 340',
+  },
+  building: {
+    label: 'Building / Facade',
+    realHeightMeters: 8.5,
+    baseScale: 1.78,
+    grounded: true,
+    viewBox: '0 0 320 420',
+  },
+  landmark: {
+    label: 'Landmark / Monument',
+    realHeightMeters: 12.0,
+    baseScale: 1.95,
+    grounded: true,
+    viewBox: '0 0 380 420',
+  },
+  vehicle: {
+    label: 'Vehicle / Ship / Aircraft',
+    realHeightMeters: 2.3,
+    baseScale: 1.28,
+    grounded: true,
+    viewBox: '0 0 380 200',
+  },
+  machine: {
+    label: 'Machine / Apparatus',
+    realHeightMeters: 3.1,
+    baseScale: 1.22,
+    grounded: true,
+    viewBox: '0 0 320 260',
+  },
+  prop: {
+    label: 'Prop / Tool / Object',
+    realHeightMeters: 0.85,
+    baseScale: 0.56,
+    grounded: false,
+    viewBox: '0 0 200 200',
+  },
+  icon: {
+    label: 'Icon / Badge / Emblem',
+    realHeightMeters: 0.65,
+    baseScale: 0.48,
+    grounded: false,
+    viewBox: '0 0 200 200',
+  },
+};
+
+export function inferAssetSemanticRole(
+  assetId: string,
+  label = '',
+  prompt = '',
+): AssetSemanticRole {
+  const hay = `${assetId} ${label} ${prompt}`.toLowerCase();
+  if (
+    /(engineer|worker|surveyor|person|people|human|man|woman|girl|boy|child|narrator|pilot|captain|scientist|doctor|teacher|farmer|villager|citizen|townsperson|crew|architect|explorer)/.test(
+      hay,
+    )
+  ) {
+    return 'character';
+  }
+  if (
+    /(tower|bridge|mountain_peak|monument|stadium|dam|pyramid|cathedral|temple|portal|tunnel_portal|lighthouse|gate|arch|landmark)/.test(
+      hay,
+    )
+  ) {
+    return 'landmark';
+  }
+  if (
+    /(building|house|office|factory|school|hospital|station|warehouse|hotel|city|skyscraper|apartment|shop|store|wall|structure|palace|fort|castle|barn|mill|hall)/.test(
+      hay,
+    )
+  ) {
+    return 'building';
+  }
+  if (
+    /(car|truck|bus|van|train|locomotive|ship|boat|vessel|airplane|plane|jet|helicopter|rocket|rover|bike|bicycle|submarine|excavator|bulldozer|vehicle|wagon|carriage)/.test(
+      hay,
+    )
+  ) {
+    return 'vehicle';
+  }
+  if (
+    /(tbm|drill|machine|engine|generator|turbine|pump|robot|crane|reactor|press|crusher|total_station|theodolite|radar|telescope|satellite|gear|motor|boiler)/.test(
+      hay,
+    )
+  ) {
+    return 'machine';
+  }
+  if (
+    /(badge|icon|logo|symbol|emblem|arrow|check|error|warning|star|shield|crown|flag|mark|pin|compass|chart|graph|clock|calendar)/.test(
+      hay,
+    )
+  ) {
+    return 'icon';
+  }
+  return 'prop';
+}
+
+export function isAssetGroundedRole(role?: AssetSemanticRole): boolean {
+  if (!role) return false;
+  return ASSET_ROLE_SPECS[role]?.grounded ?? false;
+}
+
+export function isAssetGeneratedByAI(
+  assetMeta: Record<string, AssetVisualMeta> | undefined,
+  assetId: string,
+): boolean {
+  const src = assetMeta?.[assetId]?.generatedBy;
+  return src === 'ai_svg' || src === 'ai_png';
+}
+
+/**
+ * Computes a harmonious relative placement scale so buildings visibly tower over people,
+ * vehicles sit naturally alongside characters, and props match human hand/table proportions.
+ */
+export function computeMatchedAssetScale(
+  role: AssetSemanticRole,
+  realHeightMeters?: number,
+  format: VideoFormat = 'short',
+): number {
+  const spec = ASSET_ROLE_SPECS[role] ?? ASSET_ROLE_SPECS.prop;
+  let scale = spec.baseScale;
+  if (Number.isFinite(realHeightMeters) && (realHeightMeters as number) > 0) {
+    const h = realHeightMeters as number;
+    // Compress real-world dynamic range gently (log ratio around 1.7m human)
+    // so skyscrapers stay towering while humans remain clearly expressive on screen.
+    if (role === 'character') {
+      scale = clamp(0.88 * Math.pow(h / 1.7, 0.35), 0.62, 1.15);
+    } else if (role === 'building' || role === 'landmark') {
+      scale = clamp(1.38 + Math.log10(Math.max(1.5, h)) * 0.62, 1.42, 2.25);
+    } else if (role === 'vehicle' || role === 'machine') {
+      scale = clamp(0.96 + Math.log10(Math.max(1.0, h)) * 0.58, 0.92, 1.65);
+    } else {
+      scale = clamp(0.46 + Math.min(h, 2.0) * 0.16, 0.38, 0.78);
+    }
+  }
+  if (format === 'long') {
+    scale *= 1.06;
+  }
+  return Math.round(clamp(scale, 0.32, 2.4) * 100) / 100;
+}
+
+/**
+ * Rebalances all placements in a scene so people, buildings, vehicles, machines,
+ * and props match in harmonious relative sizes and ground-align cleanly.
+ */
+export function rebalanceScenePlacementScales(
+  scene: SceneItem,
+  assetMeta?: Record<string, AssetVisualMeta>,
+  format: VideoFormat = 'short',
+): SceneItem {
+  if (!scene.placements || scene.placements.length === 0) return scene;
+  const nextPlacements = scene.placements.map((p) => {
+    const meta = p.asset_id ? assetMeta?.[p.asset_id] : undefined;
+    const role = meta?.role ?? inferAssetSemanticRole(p.asset_id, p.label, meta?.prompt);
+    const scale = computeMatchedAssetScale(role, meta?.realHeightMeters, format);
+    const layer =
+      p.layer ??
+      (role === 'building' || role === 'landmark'
+        ? 'background'
+        : role === 'prop' || role === 'icon'
+          ? 'foreground'
+          : 'midground');
+    return {
+      ...p,
+      scale,
+      layer,
+    };
+  });
+  return {
+    ...scene,
+    placements: nextPlacements,
+  };
 }
 
 export function getTotalDuration(scenes: SceneItem[]): number {
