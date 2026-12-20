@@ -5,7 +5,9 @@ import {
   analyzeUploadedSkillFiles,
   buildSkillAIPrompt,
   buildSrtCaptions,
+  generateDanumaDiagramOfflineProject,
   generatePuppetcastOfflineProject,
+  generateSkillOfflineProject,
   runPuppetcastQA,
 } from './skills';
 import { DEFAULT_STYLE } from './defaults';
@@ -19,6 +21,16 @@ test('BUILTIN_SKILLS includes fully analyzed puppetcast skill with segments and 
   assert.ok(pc.sfxShots.includes('thunder'));
   assert.equal(pc.defaultWpm, 155);
   assert.equal(pc.highlightColor, '#FFC93C');
+});
+
+test('BUILTIN_SKILLS includes reverse-engineered Diagram Explainer Pro skill with all 7 segments', () => {
+  const dd = BUILTIN_SKILLS.find((s) => s.id === 'danuma_diagram');
+  assert.ok(dd);
+  assert.equal(dd.segments.length, 7);
+  assert.equal(dd.highlightColor, '#DC2626');
+  assert.equal(dd.defaultPaperGrain, false);
+  assert.ok(dd.segments.some((seg) => seg.name.includes('Frosted Stage')));
+  assert.ok(dd.segments.some((seg) => seg.name.includes('Portal Ring')));
 });
 
 test('analyzeUploadedSkillFiles parses SKILL.md frontmatter, markdown rules, and Python SFX lists', () => {
@@ -69,7 +81,45 @@ test('generatePuppetcastOfflineProject builds exact-duration Short (9:16) and Lo
   assert.equal(normalized.scenes[3].hud_card?.type, 'stamp');
 });
 
-test('buildSkillAIPrompt injects puppetcast rules, format, HUD cards, and SFX schema', () => {
+test('generateDanumaDiagramOfflineProject builds authentic diagram_explainer scenes with overlays and transitions', () => {
+  const enProj = generateDanumaDiagramOfflineProject('Deep Sea Tunnel Surveying', 'short', 45, 'en');
+  assert.equal(enProj.skill_id, 'danuma_diagram');
+  assert.equal(enProj.style_id, 'diagram_explainer');
+  assert.equal(enProj.paper_grain, false);
+  assert.equal(getTotalDuration(enProj.scenes), 45);
+  assert.ok(enProj.scenes.every((sc) => sc.caption_style === 'kinetic_minimal'));
+  assert.ok(enProj.scenes.every((sc) => sc.caption_highlight_color === '#DC2626'));
+  assert.ok(enProj.scenes.every((sc) => sc.enable_3d_depth === false));
+  assert.ok(enProj.scenes.some((sc) => sc.transition === 'zoom_through'));
+  assert.ok(enProj.scenes.some((sc) => sc.transition === 'wipe_left'));
+  assert.ok(enProj.scenes.some((sc) => sc.overlays?.some((ov) => ov.kind === 'xray_loupe')));
+  assert.ok(enProj.scenes.some((sc) => sc.overlays?.some((ov) => ov.kind === 'error_bars')));
+  assert.equal(runPuppetcastQA(enProj).issues.length, 0);
+
+  const normalized = normalizeProject(enProj);
+  assert.equal(normalized.style_id, 'diagram_explainer');
+  assert.ok(normalized.scenes.some((sc) => sc.transition === 'wipe_left'));
+  assert.ok(normalized.scenes.some((sc) => sc.overlays?.some((ov) => ov.kind === 'xray_loupe')));
+  assert.ok(normalized.scenes.some((sc) => sc.overlays?.some((ov) => ov.kind === 'error_bars')));
+
+  const siProj = generateDanumaDiagramOfflineProject('භූගත උමං මැනීම', 'long', 60, 'si');
+  assert.equal(siProj.format, 'long');
+  assert.equal(getTotalDuration(siProj.scenes), 60);
+  assert.equal(runPuppetcastQA(siProj).issues.length, 0);
+});
+
+test('generateSkillOfflineProject dispatches correctly for each skill', () => {
+  const dd = BUILTIN_SKILLS.find((s) => s.id === 'danuma_diagram')!;
+  const pc = BUILTIN_SKILLS.find((s) => s.id === 'puppetcast')!;
+  const ddOut = generateSkillOfflineProject(dd, 'GPS Satellites', 'short', 45, 'en');
+  const pcOut = generateSkillOfflineProject(pc, 'Lost Harbor', 'short', 45, 'en');
+  assert.equal(ddOut.skill_id, 'danuma_diagram');
+  assert.equal(ddOut.style_id, 'diagram_explainer');
+  assert.equal(pcOut.skill_id, 'puppetcast');
+  assert.equal(pcOut.paper_grain, true);
+});
+
+test('buildSkillAIPrompt injects puppetcast and danuma_diagram rules cleanly', () => {
   const pc = BUILTIN_SKILLS.find((s) => s.id === 'puppetcast')!;
   const { systemPrompt, userPrompt } = buildSkillAIPrompt(
     pc,
@@ -85,6 +135,14 @@ test('buildSkillAIPrompt injects puppetcast rules, format, HUD cards, and SFX sc
   assert.ok(systemPrompt.includes('sfx_hit'));
   assert.ok(systemPrompt.includes('16:9 widescreen'));
   assert.ok(userPrompt.includes('Puppetcast 2D Story'));
+
+  const dd = BUILTIN_SKILLS.find((s) => s.id === 'danuma_diagram')!;
+  const ddPrompt = buildSkillAIPrompt(dd, DEFAULT_STYLE, 'How GPS Works', 'short', 45, 'en');
+  assert.ok(ddPrompt.systemPrompt.includes('diagram_explainer'));
+  assert.ok(ddPrompt.systemPrompt.includes('wipe_left'));
+  assert.ok(ddPrompt.systemPrompt.includes('xray_loupe'));
+  assert.ok(ddPrompt.systemPrompt.includes('error_bars'));
+  assert.ok(ddPrompt.systemPrompt.includes('#DC2626'));
 });
 
 test('runPuppetcastQA flags short shots, long dashes, raw digits, and missing assets', () => {

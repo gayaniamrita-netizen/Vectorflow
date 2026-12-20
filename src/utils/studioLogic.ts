@@ -766,6 +766,8 @@ export function normalizeProject(raw: unknown): ProjectData {
       'progress_mask',
       'angle_arc',
       'target_reticle',
+      'xray_loupe',
+      'error_bars',
       'status_check',
       'status_error',
     ];

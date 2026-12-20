@@ -2472,7 +2472,7 @@ function renderKineticMinimalCaptions(
 
   c.save();
   c.font = `800 ${fontSize}px ${fontFamily}`;
-  const spaceW = c.measureText(' ').width * (isSinhala ? 1.28 : 1.18);
+  const spaceW = c.measureText(' ').width * (isSinhala ? 1.48 : 1.42);
   const measurePhrase = () =>
     activePhraseWords.reduce((sum, it, i) => sum + c.measureText(it.word).width + (i > 0 ? spaceW : 0), 0);
 
@@ -2922,6 +2922,157 @@ function renderDiagramOverlays(
         c.lineTo(-r * 0.3, r * 0.3);
       }
       c.stroke();
+    } else if (ov.kind === 'xray_loupe') {
+      const pop = springPopScale(elapsed, 0.34, 1.12);
+      const r = (ov.radius ?? 0.145) * Math.min(W, H);
+      c.translate(pt1.x, pt1.y);
+      c.scale(pop, pop);
+
+      // Soft cutaway drop shadow
+      c.shadowColor = 'rgba(0, 0, 0, 0.34)';
+      c.shadowBlur = 22;
+      c.shadowOffsetY = 8;
+      c.beginPath();
+      c.arc(0, 0, r, 0, Math.PI * 2);
+      c.fillStyle = '#26221E';
+      c.fill();
+      c.shadowColor = 'transparent';
+
+      // Inner geological strata rings & opposing bore arrows inside lens
+      c.save();
+      c.beginPath();
+      c.arc(0, 0, r, 0, Math.PI * 2);
+      c.clip();
+
+      c.strokeStyle = 'rgba(245, 166, 35, 0.22)';
+      c.lineWidth = 2;
+      c.beginPath();
+      c.arc(0, 0, r * 0.72, 0, Math.PI * 2);
+      c.stroke();
+
+      c.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+      c.lineWidth = 3;
+      c.beginPath();
+      c.moveTo(-r, -r * 0.22);
+      c.quadraticCurveTo(0, -r * 0.36, r, -r * 0.18);
+      c.moveTo(-r, r * 0.34);
+      c.quadraticCurveTo(0, r * 0.2, r, r * 0.38);
+      c.stroke();
+
+      // Dashed internal alignment corridor + opposing arrows
+      const arrowProg = clamp(p * 1.15, 0, 1);
+      c.strokeStyle = color;
+      c.lineWidth = 4;
+      c.setLineDash([10, 8]);
+      c.lineDashOffset = -localTime * 42;
+      c.beginPath();
+      c.moveTo(-r * 0.78, 0);
+      c.lineTo(r * 0.78, 0);
+      c.stroke();
+      c.setLineDash([]);
+
+      // Left & right inward arrows
+      const leftX = -r * (0.72 - 0.32 * arrowProg);
+      const rightX = r * (0.72 - 0.32 * arrowProg);
+      c.fillStyle = color;
+      c.beginPath();
+      c.moveTo(leftX + 12, 0);
+      c.lineTo(leftX - 8, -10);
+      c.lineTo(leftX - 8, 10);
+      c.closePath();
+      c.fill();
+
+      c.beginPath();
+      c.moveTo(rightX - 12, 0);
+      c.lineTo(rightX + 8, -10);
+      c.lineTo(rightX + 8, 10);
+      c.closePath();
+      c.fill();
+
+      // Central mystery / focus marker
+      const badgeLabel = ov.label || '?';
+      c.fillStyle = '#FEF08A';
+      c.font = `900 ${Math.round(r * 0.34)}px ${getEffectiveFontFamily(style.fonts.heading, badgeLabel)}`;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(badgeLabel, 0, 2);
+      c.restore();
+
+      // Outer golden & dark-ink magnifying bezel
+      c.lineWidth = 7;
+      c.strokeStyle = '#1E2024';
+      c.beginPath();
+      c.arc(0, 0, r, 0, Math.PI * 2);
+      c.stroke();
+
+      c.lineWidth = 3.5;
+      c.strokeStyle = color;
+      c.beginPath();
+      c.arc(0, 0, r - 4, 0, Math.PI * 2);
+      c.stroke();
+    } else if (ov.kind === 'error_bars') {
+      const spanX = Math.max(120, Math.abs(pt2.x - pt1.x) || W * 0.42);
+      const baseLeft = Math.min(pt1.x, pt2.x);
+      const baseBottomY = Math.max(pt1.y, pt2.y);
+      const maxBarH = (ov.radius ?? 0.14) * H;
+      const barCount = 5;
+      const gap = spanX * 0.055;
+      const barW = (spanX - gap * (barCount - 1)) / barCount;
+      const barColor = color || '#EF4444';
+
+      // Baseline axis
+      c.strokeStyle = isLightBg ? '#1E2024' : '#F8FAFC';
+      c.lineWidth = 3.5;
+      c.beginPath();
+      c.moveTo(baseLeft - 14, baseBottomY);
+      c.lineTo(baseLeft + spanX + 14, baseBottomY);
+      c.stroke();
+
+      const peakPoints: Array<{ x: number; y: number }> = [];
+      for (let i = 0; i < barCount; i++) {
+        const localP = clamp((p * 1.35 - i * 0.12) / 0.55, 0, 1);
+        const easedBar = easeOutCubic(localP);
+        const ratio = Math.pow((i + 1) / barCount, 1.35);
+        const h = Math.max(6, maxBarH * ratio * easedBar);
+        const bx = baseLeft + i * (barW + gap);
+        const by = baseBottomY - h;
+        peakPoints.push({ x: bx + barW / 2, y: by });
+
+        drawRoundedRectPath(c, bx, by, barW, h, 6);
+        c.fillStyle = barColor;
+        c.fill();
+        c.lineWidth = 3;
+        c.strokeStyle = '#1E2024';
+        c.stroke();
+      }
+
+      // Exponential deviation curve connecting bar tops
+      if (peakPoints.length >= 2) {
+        c.strokeStyle = '#DC2626';
+        c.lineWidth = 4;
+        c.beginPath();
+        peakPoints.forEach((pt, idx) => {
+          if (idx === 0) c.moveTo(pt.x, pt.y - 10);
+          else c.lineTo(pt.x, pt.y - 10);
+        });
+        c.stroke();
+      }
+
+      if (ov.label && p > 0.35) {
+        const lastPt = peakPoints[peakPoints.length - 1];
+        c.font = `800 21px ${getEffectiveFontFamily(style.fonts.body, ov.label)}`;
+        const lw = c.measureText(ov.label).width + 26;
+        drawRoundedRectPath(c, lastPt.x - lw / 2, lastPt.y - 54, lw, 34, 17);
+        c.fillStyle = '#1F2429';
+        c.fill();
+        c.lineWidth = 2.5;
+        c.strokeStyle = '#EF4444';
+        c.stroke();
+        c.fillStyle = '#FCA5A5';
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.fillText(ov.label, lastPt.x, lastPt.y - 36);
+      }
     }
 
     c.restore();
@@ -3678,7 +3829,23 @@ const diagramExplainerPlugin: RenderStylePlugin = {
   },
   renderCaptions: (rc) => {
     const mode = rc.scene.caption_style ?? 'kinetic_minimal';
-    const isLightBg = isLightCaptionBottom(rc.bgTheme, DIAGRAM_EXPLAINER_STYLE, true);
+    const hasNarration = Boolean(rc.scene.narration && rc.scene.narration.trim());
+    // Soft frosted white bottom zone ensures crisp dark ink + red highlight subtitles across all backgrounds
+    if (mode === 'kinetic_minimal' && hasNarration) {
+      const scrimTop = rc.H * 0.77;
+      const botScrim = rc.ctx.createLinearGradient(0, scrimTop, 0, rc.H);
+      botScrim.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      botScrim.addColorStop(0.38, 'rgba(255, 255, 255, 0.86)');
+      botScrim.addColorStop(1, 'rgba(255, 255, 255, 0.98)');
+      rc.ctx.save();
+      rc.ctx.fillStyle = botScrim;
+      rc.ctx.fillRect(0, scrimTop, rc.W, rc.H - scrimTop);
+      rc.ctx.restore();
+    }
+    const isLightBg =
+      mode === 'kinetic_minimal'
+        ? true
+        : isLightCaptionBottom(rc.bgTheme, DIAGRAM_EXPLAINER_STYLE, true);
     renderCaptions(
       rc.ctx,
       rc.W,
@@ -3691,7 +3858,7 @@ const diagramExplainerPlugin: RenderStylePlugin = {
         mode,
         isLightBg,
         wordTimings: rc.scene.word_timings,
-        highlightColor: rc.scene.caption_highlight_color,
+        highlightColor: rc.scene.caption_highlight_color || '#DC2626',
       },
     );
   },
@@ -3799,6 +3966,27 @@ export function renderFrameAtTime(
       if (transition === 'pan_left') {
         ctx.drawImage(prevTransitionCanvas, -W * p, 0);
         ctx.drawImage(currTransitionCanvas, W * (1 - p), 0);
+      } else if (transition === 'wipe_left') {
+        const wipeX = W * (1 - p);
+        ctx.drawImage(prevTransitionCanvas, 0, 0);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(wipeX, 0, W - wipeX, H);
+        ctx.clip();
+        ctx.drawImage(currTransitionCanvas, 0, 0);
+        ctx.restore();
+        if (p > 0.02 && p < 0.98) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+          ctx.fillRect(wipeX - 18, 0, 18, H);
+          ctx.strokeStyle = '#1E2024';
+          ctx.lineWidth = 6;
+          ctx.beginPath();
+          ctx.moveTo(wipeX, 0);
+          ctx.lineTo(wipeX, H);
+          ctx.stroke();
+          ctx.restore();
+        }
       } else if (transition === 'zoom_through') {
         const tgt = scene.transition_target ?? [0.5, 0.5];
         const fx = clamp(tgt[0], 0.1, 0.9) * W;

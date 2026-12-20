@@ -16,7 +16,7 @@ export type TemplateType =
   | 'step_timeline'
   | 'metric_counter';
 
-export type TransitionType = 'cut' | 'fade' | 'pan_left' | 'zoom_through';
+export type TransitionType = 'cut' | 'fade' | 'pan_left' | 'zoom_through' | 'wipe_left';
 
 export type CameraFraming =
   | 'wide'
@@ -66,6 +66,8 @@ export type DiagramOverlayKind =
   | 'progress_mask'
   | 'angle_arc'
   | 'target_reticle'
+  | 'xray_loupe'
+  | 'error_bars'
   | 'status_check'
   | 'status_error';
 

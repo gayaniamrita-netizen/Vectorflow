@@ -55,7 +55,7 @@ import {
   normalizeStyle,
   saveJsonStorage,
 } from './utils/studioLogic';
-import { BUILTIN_SKILLS, generatePuppetcastOfflineProject } from './utils/skills';
+import { BUILTIN_SKILLS, generateSkillOfflineProject } from './utils/skills';
 import {
   createIdleDirectorReports,
   decodeAudioBufferToAnalysis,
@@ -1753,7 +1753,8 @@ export default function App() {
                 }}
                 onChangeDuration={handleUpdateTargetDuration}
                 onGenerateInstant={(topic, fmt, dur, lang) => {
-                  const generated = generatePuppetcastOfflineProject(topic, fmt, dur, lang);
+                  const chosenSkill = allSkills.find((s) => s.id === activeSkillId) || allSkills[0];
+                  const generated = generateSkillOfflineProject(chosenSkill, topic, fmt, dur, lang);
                   loadNormalizedProject(generated);
                   setAISettings((prev) => ({ ...prev, targetDurationSec: dur, targetLanguage: lang }));
                   setMobileTab('preview');

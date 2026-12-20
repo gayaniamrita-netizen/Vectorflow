@@ -573,6 +573,7 @@ export const TRANSITIONS: ReadonlyArray<{ value: TransitionType; label: string }
   { value: 'cut', label: 'Hard Cut' },
   { value: 'pan_left', label: 'Pan Left' },
   { value: 'zoom_through', label: 'Zoom Through' },
+  { value: 'wipe_left', label: 'Wipe Left (Curtain)' },
 ];
 
 export const CAMERA_FRAMINGS: ReadonlyArray<{ value: CameraFraming; label: string }> = [

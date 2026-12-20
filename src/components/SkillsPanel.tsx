@@ -169,6 +169,7 @@ export function SkillsPanel({
                 <div className="flex items-start justify-between gap-2 p-2.5">
                   <button
                     type="button"
+                    data-testid={`skill-option-${sk.id}`}
                     aria-pressed={selected}
                     onClick={() => {
                       onSelectSkill(sk.id);
@@ -237,7 +238,9 @@ export function SkillsPanel({
               placeholder={
                 targetLanguage === 'si'
                   ? 'උදා: ගාලු කොටුවේ රහස් කතාව'
-                  : 'e.g., The 1900 Galveston Storm'
+                  : activeSkill?.id === 'danuma_diagram'
+                    ? 'e.g., How Submarines Navigate Without GPS'
+                    : 'e.g., The 1900 Galveston Storm'
               }
               className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
             />
