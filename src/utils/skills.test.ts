@@ -175,3 +175,17 @@ test('buildSrtCaptions creates valid sequential SRT timestamps and respects line
   assert.ok(srt.includes('-->'));
   assert.ok(srt.length > 100);
 });
+
+test('customPrompt flows into buildSkillAIPrompt and offline skill generation with articulated asset_layers', () => {
+  const dd = BUILTIN_SKILLS.find((s) => s.id === 'danuma_diagram')!;
+  const custom = 'Use shoulder-pivoted arm waves, crisp grid sweep, and tight 9:16 framing.';
+  const { systemPrompt } = buildSkillAIPrompt(dd, DEFAULT_STYLE, 'Gyroscopes', 'short', 45, 'en', custom);
+  assert.ok(systemPrompt.includes(custom));
+  assert.ok(systemPrompt.includes('asset_layers'));
+
+  const proj = generateSkillOfflineProject(dd, 'Gyroscopes', 'short', 45, 'en', custom);
+  assert.equal(proj.custom_prompt, custom);
+  assert.ok(proj.asset_layers?.surveyor_lead);
+  assert.ok(proj.asset_layers.surveyor_lead.parts.some((p) => p.role === 'eyes_closed'));
+  assert.ok(proj.asset_layers.surveyor_lead.parts.some((p) => p.role === 'left_arm' && p.pivotX !== undefined));
+});

@@ -26,6 +26,7 @@ import type {
 } from '../types/studio';
 import {
   DEFAULT_GEMINI_MODELS,
+  DEFAULT_GENERATION_PROMPT,
   DEFAULT_PROJECT,
   DEFAULT_STYLE,
   DURATION_PRESETS,
@@ -518,6 +519,7 @@ export function AIGeneratorModal({
       videoFormat,
       dur,
       aiSettings.targetLanguage || 'en',
+      aiSettings.customPrompt ?? DEFAULT_GENERATION_PROMPT,
     );
     const copied = await copyTextToClipboard(`${systemPrompt}\n\nUSER REQUEST:\n${userPrompt}`);
     setStatus(
@@ -547,6 +549,7 @@ export function AIGeneratorModal({
       videoFormat,
       dur,
       aiSettings.targetLanguage || 'en',
+      aiSettings.customPrompt ?? DEFAULT_GENERATION_PROMPT,
     );
     setIsGenerating(true);
     setStatus({ text: `Calling ${aiSettings.provider}...`, tone: 'busy' });
@@ -1015,6 +1018,30 @@ export function AIGeneratorModal({
                 {' · '}
                 <span className="text-slate-200 font-medium">~{pacing.avgSceneSec}s avg / beat</span>
               </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="aiCustomPromptInput" className="text-[11px] text-slate-400">
+                  Visual, Motion &amp; Caption Prompt
+                </label>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ customPrompt: DEFAULT_GENERATION_PROMPT })}
+                  className="text-[11px] text-indigo-300 hover:text-indigo-200 transition"
+                >
+                  Reset Default
+                </button>
+              </div>
+              <textarea
+                id="aiCustomPromptInput"
+                data-testid="ai-custom-prompt-input"
+                rows={3}
+                value={aiSettings.customPrompt ?? DEFAULT_GENERATION_PROMPT}
+                onChange={(e) => onUpdateSettings({ customPrompt: e.target.value })}
+                placeholder={DEFAULT_GENERATION_PROMPT}
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 leading-relaxed focus:outline-none focus:border-indigo-500"
+              />
             </div>
 
             <div className="flex flex-wrap items-center gap-2">

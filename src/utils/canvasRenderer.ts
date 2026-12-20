@@ -1,5 +1,7 @@
 import type {
   DiagramOverlay,
+  LayeredAssetDefinition,
+  ModularPartRole,
   Placement,
   ProjectData,
   ResolvedBackgroundTheme,
@@ -22,6 +24,7 @@ import {
   getEffectiveFontFamily,
   getLayerParallaxFactor,
   getSceneAtTime,
+  isRasterOrUrlAsset,
   normalizeBackdropSvgMarkup,
   normalizeSvgMarkup,
   resolveActiveBackgroundCue,
@@ -36,6 +39,7 @@ import {
   draw3DGroundShadow,
   drawArticulated25DCharacter,
   drawCheerConfettiBurst,
+  drawLayeredModularAsset,
   shouldUseArticulatedCharacterRig,
 } from './rigRenderer';
 import {
@@ -61,23 +65,51 @@ export function getBackgroundImageCacheKey(url: string): string {
   return `__img__:${url}`;
 }
 
+export function getAssetLayerCacheKey(assetId: string, role: ModularPartRole, index: number): string {
+  return `__layer__:${assetId}:${index}:${role}`;
+}
+
+function encodeSvgOrImageSource(raw: string): string {
+  if (isRasterOrUrlAsset(raw)) {
+    return raw.trim();
+  }
+  return 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(raw)));
+}
+
 export function syncSvgCache(
   cache: Map<string, SvgCacheEntry>,
   assets: Record<string, string>,
   onLoad: () => void,
   scenes?: SceneItem[],
+  assetLayers?: Record<string, LayeredAssetDefinition>,
 ): void {
-  const desiredSvgs = new Map<string, string>();
+  const desiredEntries = new Map<string, string>();
   const desiredImages = new Set<string>();
 
   for (const [assetId, rawSvg] of Object.entries(assets)) {
-    desiredSvgs.set(assetId, normalizeSvgMarkup(rawSvg, 400, 400));
+    if (isRasterOrUrlAsset(rawSvg)) {
+      desiredEntries.set(assetId, rawSvg.trim());
+    } else {
+      desiredEntries.set(assetId, normalizeSvgMarkup(rawSvg, 400, 400));
+    }
+  }
+  if (assetLayers) {
+    for (const [assetId, layerDef] of Object.entries(assetLayers)) {
+      (layerDef.parts || []).forEach((part, idx) => {
+        const key = getAssetLayerCacheKey(assetId, part.role, idx);
+        if (isRasterOrUrlAsset(part.src)) {
+          desiredEntries.set(key, part.src.trim());
+        } else {
+          desiredEntries.set(key, normalizeSvgMarkup(part.src, 400, 400));
+        }
+      });
+    }
   }
   if (scenes && scenes.length > 0) {
     for (const sc of scenes) {
       if (sc.custom_background_svg && sc.custom_background_svg.trim()) {
         const bgSvg = normalizeBackdropSvgMarkup(sc.custom_background_svg);
-        if (bgSvg) desiredSvgs.set(getCustomBackgroundCacheKey(sc.id), bgSvg);
+        if (bgSvg) desiredEntries.set(getCustomBackgroundCacheKey(sc.id), bgSvg);
       }
       if (sc.background_image_url && sc.background_image_url.trim()) {
         desiredImages.add(sc.background_image_url.trim());
@@ -96,18 +128,21 @@ export function syncSvgCache(
     if (cachedKey.startsWith('__img__:')) {
       const url = cachedKey.slice('__img__:'.length);
       if (!desiredImages.has(url)) cache.delete(cachedKey);
-    } else if (!desiredSvgs.has(cachedKey)) {
+    } else if (!desiredEntries.has(cachedKey)) {
       cache.delete(cachedKey);
     }
   }
 
-  for (const [entryKey, fullSvg] of desiredSvgs.entries()) {
+  for (const [entryKey, normalizedSource] of desiredEntries.entries()) {
     const existing = cache.get(entryKey);
-    if (existing && existing.svgMarkup === fullSvg) continue;
+    if (existing && existing.svgMarkup === normalizedSource) continue;
 
-    const encoded = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(fullSvg)));
+    const encoded = encodeSvgOrImageSource(normalizedSource);
     const img = new Image();
-    const entry: SvgCacheEntry = { svgMarkup: fullSvg, img, loaded: false };
+    if (/^https?:\/\//i.test(encoded)) {
+      img.crossOrigin = 'anonymous';
+    }
+    const entry: SvgCacheEntry = { svgMarkup: normalizedSource, img, loaded: false };
     img.onload = () => {
       entry.loaded = true;
       onLoad();
@@ -379,6 +414,7 @@ interface DrawPlacementOptions {
   camFocalX?: number;
   parallaxOffsetX?: number;
   parallaxOffsetY?: number;
+  assetLayers?: Record<string, LayeredAssetDefinition>;
 }
 
 function drawPlacementAsset(
@@ -480,29 +516,55 @@ function drawPlacementAsset(
     c.restore();
   }
 
-  const useRig = shouldUseArticulatedCharacterRig(p.asset_id, p.realism_mode);
+  const layerDef = p.asset_id ? options.assetLayers?.[p.asset_id] : undefined;
+  const hasLayers = Boolean(layerDef && layerDef.parts && layerDef.parts.length > 0);
+  const useRig = !hasLayers && shouldUseArticulatedCharacterRig(p.asset_id, p.realism_mode);
   const cacheEntry = p.asset_id ? cache.get(p.asset_id) : undefined;
+  const rigPerf: ActiveScriptPerformance = options.perf ?? {
+    action: activeAction,
+    expression: p.expression ?? (activeAction === 'cheer' ? 'excited' : activeAction === 'wave' ? 'happy' : 'neutral'),
+    blinkOpen: 1,
+    eyeState: 'eyes_open',
+    gazeX: 0,
+    gazeY: 0,
+    mouthState: p.mouth_state ?? (activeAction === 'cheer' ? 'wide' : 'closed'),
+    mouthLayerState: activeAction === 'cheer' ? 'mouth_happy' : 'mouth_neutral',
+  };
+
   c.save();
   c.globalAlpha = finalAlpha;
   c.translate(cx, cy);
   if (tf.rotationRad + ambRot !== 0) c.rotate(tf.rotationRad + ambRot);
   if (tf.animScaleX !== 1 || tf.animScaleY !== 1) c.scale(tf.animScaleX, tf.animScaleY);
 
-  if (useRig) {
+  if (hasLayers && layerDef) {
+    drawLayeredModularAsset(
+      c,
+      size,
+      localTime,
+      rigPerf,
+      tf.dirX,
+      tf.isMoving,
+      layerDef,
+      (part, partIdx) => {
+        const partEntry = cache.get(getAssetLayerCacheKey(p.asset_id, part.role, partIdx));
+        return partEntry && partEntry.loaded ? partEntry.img : null;
+      },
+    );
+  } else if (useRig) {
     const variant = p.asset_id.toLowerCase().includes('worker') ? 'worker' : 'engineer';
-    const rigPerf: ActiveScriptPerformance = options.perf ?? {
-      action: activeAction,
-      expression: p.expression ?? (activeAction === 'cheer' ? 'excited' : activeAction === 'wave' ? 'happy' : 'neutral'),
-      blinkOpen: 1,
-      gazeX: 0,
-      gazeY: 0,
-      mouthState: p.mouth_state ?? (activeAction === 'cheer' ? 'wide' : 'closed'),
-    };
     drawArticulated25DCharacter(c, size, localTime, rigPerf, tf.dirX, tf.isMoving, variant);
   } else if (cacheEntry && cacheEntry.loaded) {
-    c.drawImage(cacheEntry.img, -size / 2, -size / 2, size, size);
+    const iw = cacheEntry.img.naturalWidth || 200;
+    const ih = cacheEntry.img.naturalHeight || 200;
+    const aspect = iw > 0 && ih > 0 ? iw / ih : 1;
+    const drawW = aspect >= 1 ? size : size * aspect;
+    const drawH = aspect >= 1 ? size / aspect : size;
+    // Subtle secondary alive float for standalone props/badges so non-rigged icons never feel frozen
+    const secBobY = activeAction === 'static' || activeAction === 'fade_in' ? Math.sin(localTime * 2.2) * size * 0.012 : 0;
+    c.drawImage(cacheEntry.img, -drawW / 2, -drawH / 2 + secBobY, drawW, drawH);
     if (depthEnabled && size > 24) {
-      draw25DSpecularAura(c, 0, 0, size, depthStrength * 0.72, options.camFocalX ?? 0.5);
+      draw25DSpecularAura(c, 0, secBobY, size, depthStrength * 0.72, options.camFocalX ?? 0.5);
     }
   } else if (p.asset_id) {
     drawRoundedRectPath(c, -size / 2, -size / 2, size, size, 24);
@@ -1279,12 +1341,13 @@ function renderDiagramSurveyingGrid(
   c: CanvasRenderingContext2D,
   W: number,
   H: number,
+  localTime = 0,
 ): void {
-  c.fillStyle = '#FFFFFF';
+  c.fillStyle = '#FAFBFD';
   c.fillRect(0, 0, W, H);
 
-  // Minor graph-paper grid lines every 40px
-  c.strokeStyle = '#E5E7EB';
+  // Subtle cohesive minor graph-paper grid lines every 40px
+  c.strokeStyle = '#E2E8F0';
   c.lineWidth = 1;
   for (let gx = 0; gx <= W; gx += 40) {
     c.beginPath();
@@ -1300,7 +1363,7 @@ function renderDiagramSurveyingGrid(
   }
 
   // Major graph-paper grid lines every 160px
-  c.strokeStyle = '#D1D5DB';
+  c.strokeStyle = '#CBD5E1';
   c.lineWidth = 2;
   for (let gx = 0; gx <= W; gx += 160) {
     c.beginPath();
@@ -1314,6 +1377,34 @@ function renderDiagramSurveyingGrid(
     c.lineTo(W, gy);
     c.stroke();
   }
+
+  // Animated subtle drafting crosshairs & timeline calibration marker sweep for secondary grid motion
+  const sweepX = ((localTime * 85) % (W + 160)) - 80;
+  c.save();
+  c.strokeStyle = 'rgba(245, 166, 35, 0.24)';
+  c.lineWidth = 2;
+  c.setLineDash([12, 16]);
+  c.lineDashOffset = -localTime * 28;
+  c.beginPath();
+  c.moveTo(sweepX, 0);
+  c.lineTo(sweepX, H);
+  c.stroke();
+  c.setLineDash([]);
+
+  for (let gx = 160; gx < W; gx += 320) {
+    for (let gy = 160; gy < H; gy += 320) {
+      const pulse = 0.28 + 0.22 * Math.sin(localTime * 2.1 + (gx + gy) * 0.01);
+      c.strokeStyle = `rgba(30, 32, 36, ${pulse.toFixed(3)})`;
+      c.lineWidth = 2;
+      c.beginPath();
+      c.moveTo(gx - 8, gy);
+      c.lineTo(gx + 8, gy);
+      c.moveTo(gx, gy - 8);
+      c.lineTo(gx, gy + 8);
+      c.stroke();
+    }
+  }
+  c.restore();
 }
 
 function renderDiagramTunnelCutaway(
@@ -1927,7 +2018,7 @@ function renderSceneBackground(
         renderDiagramTunnelCutaway(c, W, H, localTime);
         break;
       case 'graph_paper':
-        renderDiagramSurveyingGrid(c, W, H);
+        renderDiagramSurveyingGrid(c, W, H, localTime);
         break;
       case 'comparison_backdrop':
         renderDiagramComparisonBackdrop(c, W, H);
@@ -1995,6 +2086,7 @@ function renderTitleHook(
   scene: SceneItem,
   localTime: number,
   duration: number,
+  assetLayers?: Record<string, LayeredAssetDefinition>,
 ): void {
   const pal = style.palette;
   const enter = easeOutCubic(localTime / 0.45);
@@ -2036,8 +2128,11 @@ function renderTitleHook(
     c.restore();
   }
 
-  const results = scene.placements.map((p) =>
-    drawPlacementAsset(c, W, H, style, cache, p, localTime, duration),
+  const results = scene.placements.map((p, idx) =>
+    drawPlacementAsset(c, W, H, style, cache, p, localTime, duration, null, {
+      perf: resolveActiveScriptPerformance(p, idx, scene, localTime, duration),
+      assetLayers,
+    }),
   );
   renderSceneLaserBeams(c, W, H, style, scene.placements, results, localTime);
 
@@ -2058,6 +2153,7 @@ function renderDiagramCallout(
   scene: SceneItem,
   localTime: number,
   duration: number,
+  assetLayers?: Record<string, LayeredAssetDefinition>,
 ): void {
   const pal = style.palette;
   const enter = easeOutCubic(localTime / 0.45);
@@ -2087,8 +2183,11 @@ function renderDiagramCallout(
     }
   }
 
-  const results = placements.map((p) =>
-    drawPlacementAsset(c, W, H, style, cache, p, localTime, duration),
+  const results = placements.map((p, idx) =>
+    drawPlacementAsset(c, W, H, style, cache, p, localTime, duration, null, {
+      perf: resolveActiveScriptPerformance(p, idx, scene, localTime, duration),
+      assetLayers,
+    }),
   );
   renderSceneLaserBeams(c, W, H, style, placements, results, localTime);
 
@@ -2110,6 +2209,7 @@ function renderSplitComparison(
   scene: SceneItem,
   localTime: number,
   duration: number,
+  assetLayers?: Record<string, LayeredAssetDefinition>,
 ): void {
   const pal = style.palette;
   const enter = easeOutCubic(localTime / 0.5);
@@ -2205,7 +2305,10 @@ function renderSplitComparison(
         : idx === 1
           ? { x: rightX + cardW / 2, y: cardY + 370 }
           : null;
-    return drawPlacementAsset(c, W, H, style, cache, p, localTime, duration, override);
+    return drawPlacementAsset(c, W, H, style, cache, p, localTime, duration, override, {
+      perf: resolveActiveScriptPerformance(p, idx, scene, localTime, duration),
+      assetLayers,
+    });
   });
   renderSceneLaserBeams(c, W, H, style, scene.placements, results, localTime);
 
@@ -2235,6 +2338,7 @@ function renderStepTimeline(
   scene: SceneItem,
   localTime: number,
   duration: number,
+  assetLayers?: Record<string, LayeredAssetDefinition>,
 ): void {
   const pal = style.palette;
   const enter = easeOutCubic(localTime / 0.45);
@@ -2327,8 +2431,11 @@ function renderStepTimeline(
     c.restore();
   });
 
-  const results = scene.placements.map((p) =>
-    drawPlacementAsset(c, W, H, style, cache, p, localTime, duration),
+  const results = scene.placements.map((p, idx) =>
+    drawPlacementAsset(c, W, H, style, cache, p, localTime, duration, null, {
+      perf: resolveActiveScriptPerformance(p, idx, scene, localTime, duration),
+      assetLayers,
+    }),
   );
   renderSceneLaserBeams(c, W, H, style, scene.placements, results, localTime);
 }
@@ -2342,13 +2449,17 @@ function renderMetricCounter(
   scene: SceneItem,
   localTime: number,
   duration: number,
+  assetLayers?: Record<string, LayeredAssetDefinition>,
 ): void {
   const pal = style.palette;
   const enter = easeOutCubic(localTime / 0.45);
   drawHeadingBlock(c, W, style, scene.heading, scene.subtext, 140, enter);
 
-  const results = scene.placements.map((p) =>
-    drawPlacementAsset(c, W, H, style, cache, p, localTime, duration),
+  const results = scene.placements.map((p, idx) =>
+    drawPlacementAsset(c, W, H, style, cache, p, localTime, duration, null, {
+      perf: resolveActiveScriptPerformance(p, idx, scene, localTime, duration),
+      assetLayers,
+    }),
   );
   renderSceneLaserBeams(c, W, H, style, scene.placements, results, localTime);
 
@@ -2470,7 +2581,28 @@ function renderKineticMinimalCaptions(
   }
   if (activePhraseWords.length === 0) return;
 
+  // Compute smooth phrase entrance fade & slide transition synced to audio/word pacing
+  const firstWordIdx = activePhraseWords[0].idx;
+  let phraseStartSec = 0;
+  if (wordTimings && wordTimings.length === words.length) {
+    phraseStartSec = wordTimings[firstWordIdx]?.start ?? 0;
+  } else {
+    const weights = words.map((w) => Math.max(2, Array.from(w.replace(/[\s.,!?;:"'()[\]{}।]/g, '')).length + 1));
+    const totalW = weights.reduce((a, b) => a + b, 0) || 1;
+    const prefixW = weights.slice(0, firstWordIdx).reduce((a, b) => a + b, 0);
+    phraseStartSec = (prefixW / totalW) * Math.max(0.4, duration * 0.94);
+  }
+  const phraseElapsed = Math.max(0, localTime - phraseStartSec);
+  const phraseEnter = easeOutCubic(clamp(phraseElapsed / 0.18, 0, 1));
+  const sceneExitFade =
+    duration > 0.6 && localTime > duration - 0.18
+      ? clamp((duration - localTime) / 0.18, 0, 1)
+      : 1;
+  const captionAlpha = clamp(phraseEnter * sceneExitFade, 0.15, 1);
+  const slideY = (1 - phraseEnter) * 14;
+
   c.save();
+  c.globalAlpha = captionAlpha;
   c.font = `800 ${fontSize}px ${fontFamily}`;
   const spaceW = c.measureText(' ').width * (isSinhala ? 1.48 : 1.42);
   const measurePhrase = () =>
@@ -2483,8 +2615,8 @@ function renderKineticMinimalCaptions(
     totalW = measurePhrase();
   }
 
-  // Centered around ~85% canvas height (no bulky caption box!)
-  const centerY = H - metrics.captionBottomMargin - fontSize * 0.6;
+  // Centered around ~85% canvas height with smooth slide-up entrance (no bulky caption box!)
+  const centerY = H - metrics.captionBottomMargin - fontSize * 0.6 + slideY;
   let cursorX = (W - totalW) / 2;
 
   c.textAlign = 'center';
@@ -2573,7 +2705,14 @@ function renderCaptions(
     options?.wordTimings,
   );
 
+  const boxEnter = easeOutCubic(clamp(localTime / 0.22, 0, 1));
+  const boxExit =
+    duration > 0.6 && localTime > duration - 0.18
+      ? clamp((duration - localTime) / 0.18, 0, 1)
+      : 1;
   c.save();
+  c.globalAlpha = clamp(boxEnter * boxExit, 0.2, 1);
+  c.translate(0, (1 - boxEnter) * 12);
   const maxPillTextWidth = metrics.captionMaxWidth;
   c.font = `800 ${fontSize}px ${fontFamily}`;
 
@@ -3090,6 +3229,7 @@ function renderStoryBeatWorld(
   duration: number,
   isLightBg = false,
   cam?: { translateX: number; translateY: number; focalX: number },
+  assetLayers?: Record<string, LayeredAssetDefinition>,
 ): void {
   const layerOrder = { background: 0, midground: 1, foreground: 2 };
   const indexed = scene.placements.map((p, idx) => ({ p, idx }));
@@ -3121,6 +3261,7 @@ function renderStoryBeatWorld(
         camFocalX: cam?.focalX ?? 0.5,
         parallaxOffsetX,
         parallaxOffsetY,
+        assetLayers,
       },
     );
   }
@@ -3216,6 +3357,7 @@ function renderSingleSceneVisual(
   localTime: number,
   duration: number,
   isDiagramStyle = false,
+  assetLayers?: Record<string, LayeredAssetDefinition>,
 ): void {
   const styleId: StyleId = isDiagramStyle ? 'diagram_explainer' : 'clean_vector';
   const bgState = resolveActiveBackgroundCue(scene, localTime, duration, styleId);
@@ -3306,27 +3448,27 @@ function renderSingleSceneVisual(
 
   switch (scene.template) {
     case 'story_beat':
-      renderStoryBeatWorld(ctx, W, H, style, svgCache, scene, localTime, duration, isLightBg, cam);
+      renderStoryBeatWorld(ctx, W, H, style, svgCache, scene, localTime, duration, isLightBg, cam, assetLayers);
       break;
     case 'diagram_callout':
-      renderDiagramCallout(ctx, W, H, style, svgCache, scene, localTime, duration);
+      renderDiagramCallout(ctx, W, H, style, svgCache, scene, localTime, duration, assetLayers);
       renderDiagramOverlays(ctx, W, H, style, scene.overlays, localTime, isLightBg);
       break;
     case 'split_comparison':
-      renderSplitComparison(ctx, W, H, style, svgCache, scene, localTime, duration);
+      renderSplitComparison(ctx, W, H, style, svgCache, scene, localTime, duration, assetLayers);
       renderDiagramOverlays(ctx, W, H, style, scene.overlays, localTime, isLightBg);
       break;
     case 'step_timeline':
-      renderStepTimeline(ctx, W, H, style, svgCache, scene, localTime, duration);
+      renderStepTimeline(ctx, W, H, style, svgCache, scene, localTime, duration, assetLayers);
       renderDiagramOverlays(ctx, W, H, style, scene.overlays, localTime, isLightBg);
       break;
     case 'metric_counter':
-      renderMetricCounter(ctx, W, H, style, svgCache, scene, localTime, duration);
+      renderMetricCounter(ctx, W, H, style, svgCache, scene, localTime, duration, assetLayers);
       renderDiagramOverlays(ctx, W, H, style, scene.overlays, localTime, isLightBg);
       break;
     case 'title_hook':
     default:
-      renderTitleHook(ctx, W, H, style, svgCache, scene, localTime, duration);
+      renderTitleHook(ctx, W, H, style, svgCache, scene, localTime, duration, assetLayers);
       renderDiagramOverlays(ctx, W, H, style, scene.overlays, localTime, isLightBg);
       break;
   }
@@ -3759,6 +3901,7 @@ const cleanVectorPlugin: RenderStylePlugin = {
       rc.localTime,
       rc.duration,
       false,
+      rc.project.asset_layers,
     );
     renderPaletteMoodWash(rc.ctx, rc.W, rc.H, rc.scene.palette_mood);
     renderWeatherLayer(rc.ctx, rc.W, rc.H, rc.scene.weather, rc.localTime);
@@ -3807,6 +3950,7 @@ const diagramExplainerPlugin: RenderStylePlugin = {
       rc.localTime,
       rc.duration,
       true,
+      rc.project.asset_layers,
     );
     renderPaletteMoodWash(rc.ctx, rc.W, rc.H, rc.scene.palette_mood);
     renderWeatherLayer(rc.ctx, rc.W, rc.H, rc.scene.weather, rc.localTime);

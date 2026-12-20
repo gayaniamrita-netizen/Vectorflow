@@ -412,6 +412,44 @@ export interface SceneItem {
   metric_label: string;
 }
 
+export type ModularPartRole =
+  | 'torso'
+  | 'head'
+  | 'hair'
+  | 'eyes_open'
+  | 'eyes_half'
+  | 'eyes_closed'
+  | 'mouth_neutral'
+  | 'mouth_happy'
+  | 'mouth_surprised'
+  | 'left_arm'
+  | 'right_arm'
+  | 'prop'
+  | 'badge';
+
+export type EyeBlinkState = 'eyes_open' | 'eyes_half' | 'eyes_closed';
+
+export type LayeredMouthState = 'mouth_neutral' | 'mouth_happy' | 'mouth_surprised';
+
+export interface LayeredAssetPart {
+  role: ModularPartRole;
+  src: string; // SVG markup/inner SVG or data:image/png;base64,... / data:image/svg+xml...
+  format?: 'svg' | 'png';
+  x?: number; // normalized center offset relative to stage size (-1..1, default 0)
+  y?: number; // normalized center offset relative to stage size (-1..1, default 0)
+  scale?: number; // multiplier relative to stage size (default 1.0)
+  pivotX?: number; // normalized joint pivot X inside part bounds (0..1, default 0.5)
+  pivotY?: number; // normalized joint pivot Y inside part bounds (0..1, default 0.5)
+  rotationDeg?: number; // base static offset rotation in degrees
+  zIndex?: number; // render order override
+}
+
+export interface LayeredAssetDefinition {
+  mode?: 'character' | 'prop';
+  parts: LayeredAssetPart[];
+  baseStrokeWidth?: number;
+}
+
 export interface ProjectData {
   title: string;
   target_duration_sec?: number;
@@ -420,11 +458,13 @@ export interface ProjectData {
   format?: VideoFormat;
   paper_grain?: boolean;
   wpm?: number;
+  custom_prompt?: string;
   sfx_auto_generate?: boolean;
   sfx_master_volume?: number;
   sfx_muted?: boolean;
   sfx_asset_overrides?: Record<string, AssetSFXOverride>;
   assets: Record<string, string>;
+  asset_layers?: Record<string, LayeredAssetDefinition>;
   scenes: SceneItem[];
 }
 
@@ -432,6 +472,7 @@ export interface AISettings {
   provider: AIProvider;
   targetLanguage: TargetLanguage;
   targetDurationSec: number;
+  customPrompt?: string;
   ollamaUrl: string;
   ollamaModel: string;
   geminiKey: string;

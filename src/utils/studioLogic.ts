@@ -12,7 +12,12 @@ import type {
   DiagramOverlay,
   DiagramOverlayKind,
   ElevenLabsVoiceOption,
+  EyeBlinkState,
   GeminiModelOption,
+  LayeredAssetDefinition,
+  LayeredAssetPart,
+  LayeredMouthState,
+  ModularPartRole,
   MouthState,
   Placement,
   PlacementAmbient,
@@ -124,6 +129,11 @@ export function splitCaptionWords(text: string): string[] {
   return trimmed.split(/\s+/).filter(Boolean);
 }
 
+export function isRasterOrUrlAsset(raw: string): boolean {
+  const trimmed = String(raw || '').trim();
+  return /^(data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);|https?:\/\/)/i.test(trimmed);
+}
+
 export function sanitizeSvgContent(rawSvg: string): string {
   let content = String(rawSvg || '').trim();
   content = content.replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '');
@@ -137,6 +147,9 @@ export function sanitizeSvgContent(rawSvg: string): string {
 }
 
 export function normalizeSvgMarkup(rawSvg: string, width = 400, height = 400): string {
+  if (isRasterOrUrlAsset(rawSvg)) {
+    return String(rawSvg).trim();
+  }
   let content = sanitizeSvgContent(rawSvg);
   if (/^<svg[\s>]/i.test(content)) {
     const innerMatch = content.match(/^<svg[^>]*>([\s\S]*)<\/svg>$/i);
@@ -507,6 +520,10 @@ export function normalizeProject(raw: unknown): ProjectData {
       Number.isFinite(Number(input.wpm)) && Number(input.wpm) >= 80 && Number(input.wpm) <= 240
         ? Math.round(Number(input.wpm))
         : undefined,
+    custom_prompt:
+      typeof input.custom_prompt === 'string' && input.custom_prompt.trim()
+        ? input.custom_prompt.trim()
+        : undefined,
     assets: {},
     scenes: [],
   };
@@ -514,15 +531,87 @@ export function normalizeProject(raw: unknown): ProjectData {
   if (input.assets && typeof input.assets === 'object') {
     for (const [k, val] of Object.entries(input.assets as Record<string, unknown>)) {
       if (typeof val === 'string') {
-        proj.assets[k] = sanitizeSvgContent(val);
+        proj.assets[k] = isRasterOrUrlAsset(val) ? val.trim() : sanitizeSvgContent(val);
       } else if (
         val &&
         typeof val === 'object' &&
         'svg' in val &&
         typeof (val as { svg: unknown }).svg === 'string'
       ) {
-        proj.assets[k] = sanitizeSvgContent(String((val as { svg: string }).svg));
+        const rawStr = String((val as { svg: string }).svg);
+        proj.assets[k] = isRasterOrUrlAsset(rawStr) ? rawStr.trim() : sanitizeSvgContent(rawStr);
       }
+    }
+  }
+
+  const validRoles: ReadonlyArray<ModularPartRole> = [
+    'torso',
+    'head',
+    'hair',
+    'eyes_open',
+    'eyes_half',
+    'eyes_closed',
+    'mouth_neutral',
+    'mouth_happy',
+    'mouth_surprised',
+    'left_arm',
+    'right_arm',
+    'prop',
+    'badge',
+  ];
+  if (input.asset_layers && typeof input.asset_layers === 'object') {
+    const cleanLayers: Record<string, LayeredAssetDefinition> = {};
+    for (const [assetId, rawDef] of Object.entries(input.asset_layers as Record<string, unknown>)) {
+      if (!rawDef || typeof rawDef !== 'object') continue;
+      const def = rawDef as Record<string, unknown>;
+      const rawParts = Array.isArray(def.parts) ? def.parts : [];
+      const parts: LayeredAssetPart[] = rawParts
+        .filter((pt): pt is Record<string, unknown> => Boolean(pt && typeof pt === 'object'))
+        .map((pt, pIdx): LayeredAssetPart | null => {
+          const role =
+            typeof pt.role === 'string' && (validRoles as readonly string[]).includes(pt.role)
+              ? (pt.role as ModularPartRole)
+              : null;
+          const rawSrc = typeof pt.src === 'string' ? pt.src.trim() : '';
+          if (!role || !rawSrc) return null;
+          const isRaster = isRasterOrUrlAsset(rawSrc);
+          const safeSrc = isRaster ? rawSrc : sanitizeSvgContent(rawSrc);
+          if (!safeSrc) return null;
+          const format: 'svg' | 'png' =
+            pt.format === 'png' || /^data:image\/(png|jpeg|jpg|webp|gif);/i.test(safeSrc)
+              ? 'png'
+              : 'svg';
+          const out: LayeredAssetPart = {
+            role,
+            src: safeSrc,
+            format,
+            x: clamp(Number(pt.x ?? 0), -1, 1),
+            y: clamp(Number(pt.y ?? 0), -1, 1),
+            scale: clamp(Number(pt.scale ?? 1) || 1, 0.05, 4),
+            pivotX: clamp(Number(pt.pivotX ?? 0.5), 0, 1),
+            pivotY: clamp(Number(pt.pivotY ?? 0.5), 0, 1),
+            zIndex: Number.isFinite(Number(pt.zIndex)) ? Number(pt.zIndex) : pIdx * 2,
+          };
+          if (pt.rotationDeg !== undefined && Number.isFinite(Number(pt.rotationDeg))) {
+            out.rotationDeg = clamp(Number(pt.rotationDeg), -180, 180);
+          }
+          return out;
+        })
+        .filter((pt): pt is LayeredAssetPart => pt !== null);
+
+      if (parts.length > 0) {
+        const entry: LayeredAssetDefinition = {
+          mode: def.mode === 'prop' ? 'prop' : 'character',
+          parts,
+        };
+        if (def.baseStrokeWidth !== undefined && Number.isFinite(Number(def.baseStrokeWidth))) {
+          entry.baseStrokeWidth = clamp(Number(def.baseStrokeWidth), 1, 12);
+        }
+        cleanLayers[assetId] = entry;
+      }
+    }
+    if (Object.keys(cleanLayers).length > 0) {
+      proj.asset_layers = cleanLayers;
     }
   }
 
@@ -1182,21 +1271,21 @@ export function computeCameraTransform(
   width: number,
   height: number,
 ): CameraTransform {
-  const p = easeInOutQuad(clamp(progress, 0, 1));
+  const p = easeInOutCubic(clamp(progress, 0, 1));
   switch (camera) {
     case 'medium':
-      return { scale: 1.07 + 0.02 * p, translateX: 0, translateY: -height * 0.012 * p };
+      return { scale: 1.07 + 0.04 * p, translateX: width * (0.012 - 0.024 * p), translateY: -height * 0.014 * p };
     case 'close_up':
-      return { scale: 1.15 + 0.03 * p, translateX: 0, translateY: -height * 0.02 };
+      return { scale: 1.15 + 0.05 * p, translateX: 0, translateY: -height * 0.022 * p };
     case 'slow_zoom_in':
-      return { scale: 1.0 + 0.12 * p, translateX: 0, translateY: -height * 0.01 * p };
+      return { scale: 1.02 + 0.14 * p, translateX: 0, translateY: -height * 0.015 * p };
     case 'pan_left':
-      return { scale: 1.08, translateX: width * (0.03 - 0.06 * p), translateY: 0 };
+      return { scale: 1.1, translateX: width * (0.04 - 0.08 * p), translateY: 0 };
     case 'pan_right':
-      return { scale: 1.08, translateX: width * (-0.03 + 0.06 * p), translateY: 0 };
+      return { scale: 1.1, translateX: width * (-0.04 + 0.08 * p), translateY: 0 };
     case 'wide':
     default:
-      return { scale: 1.0 + 0.015 * p, translateX: 0, translateY: 0 };
+      return { scale: 1.02 + 0.03 * p, translateX: width * (-0.01 + 0.02 * p), translateY: 0 };
   }
 }
 
@@ -1832,16 +1921,18 @@ export interface ActiveScriptPerformance {
   action: AnimationType;
   expression: CharacterExpression;
   blinkOpen: number; // 0 = closed blink, 1 = wide open
+  eyeState: EyeBlinkState;
   gazeX: number; // -1..1 horizontal eye gaze
   gazeY: number; // -1..1 vertical eye gaze
   mouthState: MouthState;
+  mouthLayerState: LayeredMouthState;
   lookTargetId?: string;
 }
 
 /**
  * Resolves each asset's independent script-driven performance at localTime:
- * active action cue, facial expression, asynchronous eye blink, gaze tracking toward
- * `look_at` / `target_asset_id` / nearest active peer, and lip-sync mouth openness.
+ * active action cue, facial expression, 3-state asynchronous eye blink, gaze tracking toward
+ * `look_at` / `target_asset_id` / nearest active peer, and lip-sync mouth states.
  */
 export function resolveActiveScriptPerformance(
   p: Placement,
@@ -1899,13 +1990,21 @@ export function resolveActiveScriptPerformance(
     else if (action === 'point_inspect') expression = 'focused';
   }
 
-  // 3. Asynchronous eye blinking (unique phase per actor so crowds never blink in unison)
+  // 3. Natural 3-state asynchronous eye blinking (eyes_open -> eyes_half -> eyes_closed -> eyes_half -> eyes_open)
   const blinkPeriod = 3.1 + (placementIndex % 4) * 0.57;
-  const blinkPhase = (localTime + placementIndex * 1.13) % blinkPeriod;
+  const blinkPhase = (Math.max(0, localTime) + placementIndex * 1.13) % blinkPeriod;
+  const blinkWindow = 0.18;
   let blinkOpen = 1;
-  if (blinkPhase > blinkPeriod - 0.14) {
-    const bp = (blinkPhase - (blinkPeriod - 0.14)) / 0.14;
-    blinkOpen = Math.abs(Math.cos(bp * Math.PI));
+  let eyeState: EyeBlinkState = 'eyes_open';
+  if (blinkPhase > blinkPeriod - blinkWindow) {
+    const bp = (blinkPhase - (blinkPeriod - blinkWindow)) / blinkWindow;
+    if (bp < 0.25 || bp >= 0.75) {
+      eyeState = 'eyes_half';
+      blinkOpen = 0.48;
+    } else {
+      eyeState = 'eyes_closed';
+      blinkOpen = 0.08;
+    }
   }
 
   // 4. Eye gaze tracking toward look_at target or nearest active peer asset
@@ -1926,7 +2025,7 @@ export function resolveActiveScriptPerformance(
     gazeX = Math.sin(localTime * 0.9 + placementIndex * 1.7) * 0.35;
   }
 
-  // 5. Lip-sync / expressive mouth state
+  // 5. Lip-sync / expressive mouth state & modular layer mouth key
   let mouthState: MouthState = p.mouth_state || 'closed';
   if (!p.mouth_state) {
     if (action === 'cheer' || expression === 'excited') {
@@ -1942,13 +2041,29 @@ export function resolveActiveScriptPerformance(
     }
   }
 
+  let mouthLayerState: LayeredMouthState = 'mouth_neutral';
+  if (expression === 'surprised' || (mouthState === 'wide' && action !== 'cheer' && expression !== 'happy')) {
+    mouthLayerState = 'mouth_surprised';
+  } else if (
+    expression === 'happy' ||
+    expression === 'excited' ||
+    action === 'cheer' ||
+    action === 'wave' ||
+    mouthState === 'open' ||
+    mouthState === 'wide'
+  ) {
+    mouthLayerState = 'mouth_happy';
+  }
+
   return {
     action,
     expression,
     blinkOpen,
+    eyeState,
     gazeX,
     gazeY,
     mouthState,
+    mouthLayerState,
     lookTargetId: target?.asset_id,
   };
 }
@@ -2101,6 +2216,7 @@ export function buildStrictAIPrompt(
   topic: string,
   durationSec: number,
   targetLanguage: TargetLanguage = 'en',
+  customPrompt?: string,
 ) {
   const pacing = computeDurationPacing(durationSec, targetLanguage);
   const languageRule =
@@ -2112,6 +2228,11 @@ export function buildStrictAIPrompt(
       : `LANGUAGE RULE (ENGLISH):
 - Write all viewer-facing text in clear, evocative, spoken-style English.
 - Pace English narration naturally at ~${pacing.wordsPerSecond} words/sec (approx. ${pacing.wordsPerScene} words per scene, ~${pacing.totalWords} words total).`;
+
+  const cleanedCustomPrompt = typeof customPrompt === 'string' ? customPrompt.trim() : '';
+  const customPromptBlock = cleanedCustomPrompt
+    ? `\n\nUSER VISUAL, MOTION & CAPTION PROMPT DIRECTIVE:\n${cleanedCustomPrompt}`
+    : '';
 
   const systemPrompt = `You are a high-retention 2D motion-graphics diagram explainer director and flat-vector animator.
 Design a FREEFORM, CONTINUOUS VISUAL DIAGRAM STORY — NOT a rigid slide deck or fixed template formula (do NOT use title_hook, step_timeline, split_comparison, or metric_counter slides).
@@ -2224,10 +2345,10 @@ CHARACTER-MATCHED PATH MOTION RULES:
     - Machines & Tools: "drill_bore", "spin_gear", or "operate_steady".
     - Optical / Signal Devices: "laser_sweep" (include "target_asset_id"), "pulse_ping", or "orbit_float".
     - Static Structures: "static", "build_rise", "fade_in", or "zoom_in".
-15. Keep placements inside safe margins (x between 0.16 and 0.84, y between 0.30 and 0.68 so kinetic captions at bottom remain completely clear).`;
+15. Keep placements inside safe margins (x between 0.16 and 0.84, y between 0.30 and 0.68 so kinetic captions at bottom remain completely clear).${customPromptBlock}`;
 
   const langLabel = targetLanguage === 'si' ? ' in Sinhala (සිංහල)' : ' in English';
-  const userPrompt = `Create a ${pacing.targetDurationSec}-second 2.5D animated motion-graphics diagram explainer${langLabel} about: "${topic}". Use ${pacing.minScenes}–${pacing.maxScenes} varied story_beat scenes (~${pacing.totalWords} total spoken words) whose duration_sec values sum to ${pacing.targetDurationSec} seconds.`;
+  const userPrompt = `Create a ${pacing.targetDurationSec}-second 2.5D animated motion-graphics diagram explainer${langLabel} about: "${topic}". Use ${pacing.minScenes}–${pacing.maxScenes} varied story_beat scenes (~${pacing.totalWords} total spoken words) whose duration_sec values sum to ${pacing.targetDurationSec} seconds.${cleanedCustomPrompt ? `\n\nFollow these specific creative, motion, and styling directions:\n${cleanedCustomPrompt}` : ''}`;
   return { systemPrompt, userPrompt };
 }
 

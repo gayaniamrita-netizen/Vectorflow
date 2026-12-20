@@ -1,7 +1,15 @@
 import { useMemo, useState } from 'react';
-import { Play, Plus, Sparkles, Trash2, Volume2 } from 'lucide-react';
-import type { AISettings, AssetSFXOverride, SFXCategory } from '../types/studio';
-import { normalizeSvgMarkup } from '../utils/studioLogic';
+import { Layers, Play, Plus, Sparkles, Trash2, Upload, Volume2 } from 'lucide-react';
+import type {
+  AISettings,
+  AssetSFXOverride,
+  LayeredAssetDefinition,
+  LayeredAssetPart,
+  ModularPartRole,
+  SFXCategory,
+} from '../types/studio';
+import { DEFAULT_MODULAR_CHARACTER_LAYERS } from '../utils/defaults';
+import { isRasterOrUrlAsset, normalizeSvgMarkup } from '../utils/studioLogic';
 import {
   classifySVGAsset,
   generateSFXParamsWithAI,
@@ -12,13 +20,31 @@ interface AssetsInspectorPanelProps {
   assets: Record<string, string>;
   selectedAssetKey: string | null;
   sfxAssetOverrides?: Record<string, AssetSFXOverride>;
+  assetLayers?: Record<string, LayeredAssetDefinition>;
   aiSettings?: AISettings;
   onSelectAsset: (key: string) => void;
   onCreateAsset: (id: string) => void;
   onUpdateAsset: (key: string, svg: string) => void;
   onRequestDeleteAsset: (key: string) => void;
   onUpdateAssetSFX?: (key: string, patch: AssetSFXOverride) => void;
+  onUpdateAssetLayers?: (key: string, def: LayeredAssetDefinition | null) => void;
 }
+
+const PART_ROLE_OPTIONS: ReadonlyArray<{ value: ModularPartRole; label: string }> = [
+  { value: 'torso', label: 'torso' },
+  { value: 'head', label: 'head' },
+  { value: 'hair', label: 'hair' },
+  { value: 'eyes_open', label: 'eyes_open' },
+  { value: 'eyes_half', label: 'eyes_half' },
+  { value: 'eyes_closed', label: 'eyes_closed' },
+  { value: 'mouth_neutral', label: 'mouth_neutral' },
+  { value: 'mouth_happy', label: 'mouth_happy' },
+  { value: 'mouth_surprised', label: 'mouth_surprised' },
+  { value: 'left_arm', label: 'left_arm (shoulder pivot)' },
+  { value: 'right_arm', label: 'right_arm (shoulder pivot)' },
+  { value: 'prop', label: 'prop' },
+  { value: 'badge', label: 'badge' },
+];
 
 const SFX_CATEGORY_OPTIONS: Array<{ value: '' | SFXCategory; label: string }> = [
   { value: '', label: 'Auto-Detect (Semantic)' },
@@ -30,8 +56,10 @@ const SFX_CATEGORY_OPTIONS: Array<{ value: '' | SFXCategory; label: string }> = 
   { value: 'default', label: 'Default (Whoosh / Slide)' },
 ];
 
-function svgToDataUrl(rawSvg: string, size: number): string {
-  const normalized = normalizeSvgMarkup(rawSvg, size, size);
+function assetToPreviewUrl(rawAsset: string, size: number): string {
+  if (!rawAsset) return '';
+  if (isRasterOrUrlAsset(rawAsset)) return rawAsset;
+  const normalized = normalizeSvgMarkup(rawAsset, size, size);
   try {
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(normalized)}`;
   } catch {
@@ -39,16 +67,33 @@ function svgToDataUrl(rawSvg: string, size: number): string {
   }
 }
 
+async function readAssetFileToSource(file: File): Promise<{ src: string; format: 'svg' | 'png' }> {
+  const lowerName = file.name.toLowerCase();
+  if (lowerName.endsWith('.svg') || file.type === 'image/svg+xml') {
+    const text = await file.text();
+    return { src: text, format: 'svg' };
+  }
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.readAsDataURL(file);
+  });
+  return { src: dataUrl, format: 'png' };
+}
+
 export function AssetsInspectorPanel({
   assets,
   selectedAssetKey,
   sfxAssetOverrides,
+  assetLayers,
   aiSettings,
   onSelectAsset,
   onCreateAsset,
   onUpdateAsset,
   onRequestDeleteAsset,
   onUpdateAssetSFX,
+  onUpdateAssetLayers,
 }: AssetsInspectorPanelProps) {
   const keys = Object.keys(assets);
   const activeKey = selectedAssetKey && selectedAssetKey in assets ? selectedAssetKey : keys[0] || null;
@@ -57,16 +102,20 @@ export function AssetsInspectorPanel({
   const [createError, setCreateError] = useState('');
   const [mappingPrompt, setMappingPrompt] = useState(false);
   const [promptSourceNote, setPromptSourceNote] = useState('');
+  const [newPartRole, setNewPartRole] = useState<ModularPartRole>('prop');
 
   const thumbnails = useMemo(() => {
     const map: Record<string, string> = {};
     for (const k of keys) {
-      map[k] = svgToDataUrl(assets[k], 64);
+      map[k] = assetToPreviewUrl(assets[k], 64);
     }
     return map;
   }, [assets, keys]);
 
-  const activePreviewUrl = activeKey ? svgToDataUrl(assets[activeKey], 140) : '';
+  const activeRawAsset = activeKey ? assets[activeKey] : '';
+  const activeIsRaster = activeKey ? isRasterOrUrlAsset(activeRawAsset) : false;
+  const activePreviewUrl = activeKey ? assetToPreviewUrl(activeRawAsset, 140) : '';
+  const activeLayerDef = activeKey ? assetLayers?.[activeKey] : undefined;
   const activeOverride = activeKey ? sfxAssetOverrides?.[activeKey] : undefined;
   const semanticInfo = useMemo(() => {
     if (!activeKey) return null;
@@ -249,7 +298,7 @@ export function AssetsInspectorPanel({
             </button>
           </div>
 
-          <div className="w-full h-36 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-center p-2">
+          <div className="w-full h-36 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-center p-2 relative">
             {activePreviewUrl ? (
               <img
                 src={activePreviewUrl}
@@ -259,6 +308,26 @@ export function AssetsInspectorPanel({
                 className="w-[120px] h-[120px] object-contain"
               />
             ) : null}
+            <label
+              className="cursor-pointer absolute bottom-2 right-2 inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-[10.5px] font-medium text-indigo-300 transition"
+              title="Upload custom .svg or transparent .png asset"
+            >
+              <Upload className="w-3 h-3" aria-hidden="true" />
+              <span>Upload SVG/PNG</span>
+              <input
+                type="file"
+                accept=".svg,.png,.webp,image/svg+xml,image/png,image/webp"
+                data-testid="asset-file-upload-input"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file || !activeKey) return;
+                  const res = await readAssetFileToSource(file);
+                  onUpdateAsset(activeKey, res.src);
+                }}
+              />
+            </label>
           </div>
 
           {/* Per-Asset Procedural SFX & AI Sound Prompt Panel */}
@@ -406,18 +475,227 @@ export function AssetsInspectorPanel({
             </div>
           )}
 
+          {/* Modular Layered Body Parts & Joint Pivots Editor */}
+          {onUpdateAssetLayers && (
+            <div
+              data-testid="asset-layers-editor"
+              className="rounded-xl border border-amber-500/30 bg-slate-950/90 p-3 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+                    Layered Parts &amp; Pivots
+                  </span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    data-testid="load-rig-preset-btn"
+                    onClick={() =>
+                      onUpdateAssetLayers(activeKey, structuredClone(DEFAULT_MODULAR_CHARACTER_LAYERS))
+                    }
+                    className="px-2 py-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-[10px] font-semibold text-amber-200 transition"
+                  >
+                    {activeLayerDef ? 'Reset Rig' : 'Load Rig Preset'}
+                  </button>
+                  {activeLayerDef && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateAssetLayers(activeKey, null)}
+                      className="px-1.5 py-1 rounded-md text-[10px] text-slate-400 hover:text-rose-300 hover:bg-rose-950/50 transition"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <p className="text-[10.5px] text-slate-400 leading-snug">
+                Render independent SVG or transparent PNG body parts (<code className="text-slate-300">eyes_open</code>, <code className="text-slate-300">eyes_half</code>, <code className="text-slate-300">eyes_closed</code>, <code className="text-slate-300">left_arm</code>, etc.) rotating cleanly around joint pivots.
+              </p>
+
+              {/* Add or Upload Part */}
+              <div className="flex items-center gap-1.5">
+                <select
+                  aria-label="Modular part role"
+                  data-testid="layer-part-role-select"
+                  value={newPartRole}
+                  onChange={(e) => setNewPartRole(e.target.value as ModularPartRole)}
+                  className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-mono text-white focus:outline-none focus:border-amber-500"
+                >
+                  {PART_ROLE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <label className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-slate-100 whitespace-nowrap transition">
+                  <Upload className="w-3 h-3 text-amber-300" aria-hidden="true" />
+                  <span>Add SVG/PNG</span>
+                  <input
+                    type="file"
+                    accept=".svg,.png,.webp,image/svg+xml,image/png,image/webp"
+                    data-testid="layer-part-upload-input"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      const res = await readAssetFileToSource(file);
+                      const isArm = newPartRole === 'left_arm' || newPartRole === 'right_arm';
+                      const defaultPivotX = newPartRole === 'left_arm' ? 0.34 : newPartRole === 'right_arm' ? 0.66 : 0.5;
+                      const defaultPivotY = isArm ? 0.51 : 0.5;
+                      const nextPart: LayeredAssetPart = {
+                        role: newPartRole,
+                        src: res.src,
+                        format: res.format,
+                        x: 0,
+                        y: 0,
+                        scale: 1,
+                        pivotX: defaultPivotX,
+                        pivotY: defaultPivotY,
+                        zIndex: newPartRole === 'prop' || newPartRole === 'badge' ? 28 : 15,
+                      };
+                      const baseDef: LayeredAssetDefinition = activeLayerDef
+                        ? { ...activeLayerDef, parts: [...activeLayerDef.parts, nextPart] }
+                        : { mode: 'character', parts: [nextPart] };
+                      onUpdateAssetLayers(activeKey, baseDef);
+                    }}
+                  />
+                </label>
+              </div>
+
+              {activeLayerDef && activeLayerDef.parts.length > 0 && (
+                <div className="space-y-1.5 max-h-60 overflow-y-auto pr-0.5 studio-scroll">
+                  {activeLayerDef.parts.map((part, idx) => {
+                    const partThumb = assetToPreviewUrl(part.src, 48);
+                    const updatePart = (patch: Partial<LayeredAssetPart>) => {
+                      const nextParts = activeLayerDef.parts.map((p, i) =>
+                        i === idx ? { ...p, ...patch } : p,
+                      );
+                      onUpdateAssetLayers(activeKey, { ...activeLayerDef, parts: nextParts });
+                    };
+                    return (
+                      <div
+                        key={`${part.role}_${idx}`}
+                        className="rounded-lg border border-slate-800 bg-slate-900/90 p-2 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            {partThumb && (
+                              <img
+                                src={partThumb}
+                                alt={part.role}
+                                className="w-6 h-6 object-contain rounded bg-slate-950 border border-slate-800 shrink-0"
+                              />
+                            )}
+                            <span className="text-[11px] font-mono font-semibold text-white truncate">
+                              {part.role}
+                            </span>
+                            <span className="text-[9.5px] font-mono uppercase text-slate-400">
+                              {part.format || (isRasterOrUrlAsset(part.src) ? 'png' : 'svg')}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextParts = activeLayerDef.parts.filter((_, i) => i !== idx);
+                              onUpdateAssetLayers(
+                                activeKey,
+                                nextParts.length > 0 ? { ...activeLayerDef, parts: nextParts } : null,
+                              );
+                            }}
+                            aria-label={`Remove ${part.role} layer`}
+                            className="p-1 rounded text-slate-400 hover:text-rose-300 hover:bg-rose-950/50 transition"
+                          >
+                            <Trash2 className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-1.5 text-[10px]">
+                          <label className="space-y-0.5 text-slate-400">
+                            <span>Pivot X</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={1}
+                              step={0.02}
+                              value={part.pivotX ?? 0.5}
+                              onChange={(e) => updatePart({ pivotX: Number(e.target.value) })}
+                              className="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 font-mono text-white"
+                            />
+                          </label>
+                          <label className="space-y-0.5 text-slate-400">
+                            <span>Pivot Y</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={1}
+                              step={0.02}
+                              value={part.pivotY ?? 0.5}
+                              onChange={(e) => updatePart({ pivotY: Number(e.target.value) })}
+                              className="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 font-mono text-white"
+                            />
+                          </label>
+                          <label className="space-y-0.5 text-slate-400">
+                            <span>Scale</span>
+                            <input
+                              type="number"
+                              min={0.2}
+                              max={2.5}
+                              step={0.05}
+                              value={part.scale ?? 1}
+                              onChange={(e) => updatePart({ scale: Number(e.target.value) })}
+                              className="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 font-mono text-white"
+                            />
+                          </label>
+                          <label className="space-y-0.5 text-slate-400">
+                            <span>Z-Order</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={50}
+                              step={1}
+                              value={part.zIndex ?? 10}
+                              onChange={(e) => updatePart({ zIndex: Number(e.target.value) })}
+                              className="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 font-mono text-white"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           <div>
             <label htmlFor="assetSvgTextarea" className="block text-xs text-slate-400 mb-1">
-              SVG Primitives <span className="font-mono text-slate-500">(viewBox 0 0 200 200)</span>
+              {activeIsRaster
+                ? 'Uploaded PNG / Raster Asset'
+                : <>SVG Primitives <span className="font-mono text-slate-500">(viewBox 0 0 200 200)</span></>}
             </label>
-            <textarea
-              id="assetSvgTextarea"
-              rows={8}
-              spellCheck={false}
-              value={assets[activeKey]}
-              onChange={(e) => onUpdateAsset(activeKey, e.target.value)}
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 font-mono text-xs text-emerald-300 leading-relaxed focus:outline-none focus:border-indigo-500"
-            />
+            {activeIsRaster ? (
+              <div className="rounded-xl border border-slate-700 bg-slate-950 p-3 text-xs text-slate-300 space-y-2">
+                <p className="text-emerald-300 font-medium">
+                  Transparent PNG / raster artwork loaded.
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  Use <strong className="text-slate-200">Upload SVG/PNG</strong> above to replace this image or add articulated sub-parts in <strong className="text-slate-200">Layered Parts &amp; Pivots</strong>.
+                </p>
+              </div>
+            ) : (
+              <textarea
+                id="assetSvgTextarea"
+                rows={8}
+                spellCheck={false}
+                value={activeRawAsset}
+                onChange={(e) => onUpdateAsset(activeKey, e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 font-mono text-xs text-emerald-300 leading-relaxed focus:outline-none focus:border-indigo-500"
+              />
+            )}
           </div>
         </div>
       )}

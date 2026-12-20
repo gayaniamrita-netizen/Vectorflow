@@ -18,7 +18,7 @@ import type {
   TargetLanguage,
   VideoFormat,
 } from '../types/studio';
-import { DURATION_PRESETS, TARGET_LANGUAGES } from '../utils/defaults';
+import { DEFAULT_GENERATION_PROMPT, DURATION_PRESETS, TARGET_LANGUAGES } from '../utils/defaults';
 import {
   analyzeUploadedSkillFiles,
   buildSrtCaptions,
@@ -34,6 +34,7 @@ interface SkillsPanelProps {
   projectData: ProjectData;
   targetLanguage: TargetLanguage;
   targetDurationSec: number;
+  customPrompt: string;
   sfxEnabled: boolean;
   onSelectSkill: (id: string) => void;
   onAddCustomSkill: (skill: SkillDefinition) => void;
@@ -43,7 +44,14 @@ interface SkillsPanelProps {
   onToggleSfxEnabled: (enabled: boolean) => void;
   onChangeLanguage: (lang: TargetLanguage) => void;
   onChangeDuration: (sec: number) => void;
-  onGenerateInstant: (topic: string, format: VideoFormat, durationSec: number, language: TargetLanguage) => void;
+  onChangeCustomPrompt: (prompt: string) => void;
+  onGenerateInstant: (
+    topic: string,
+    format: VideoFormat,
+    durationSec: number,
+    language: TargetLanguage,
+    customPrompt?: string,
+  ) => void;
   onOpenAIGenerator: (topic: string) => void;
   onJumpToScene: (index: number) => void;
 }
@@ -54,6 +62,7 @@ export function SkillsPanel({
   projectData,
   targetLanguage,
   targetDurationSec,
+  customPrompt,
   sfxEnabled,
   onSelectSkill,
   onAddCustomSkill,
@@ -63,6 +72,7 @@ export function SkillsPanel({
   onToggleSfxEnabled,
   onChangeLanguage,
   onChangeDuration,
+  onChangeCustomPrompt,
   onGenerateInstant,
   onOpenAIGenerator,
   onJumpToScene,
@@ -127,7 +137,7 @@ export function SkillsPanel({
 
   const handleInstantClick = () => {
     const clean = topic.trim() || 'The Night the Harbor Vanished';
-    onGenerateInstant(clean, format, targetDurationSec, targetLanguage);
+    onGenerateInstant(clean, format, targetDurationSec, targetLanguage, customPrompt);
   };
 
   return (
@@ -317,6 +327,30 @@ export function SkillsPanel({
               ))}
             </div>
             <p className="text-[11px] text-slate-500">{pacingNote}</p>
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="skillCustomPromptInput" className="text-[11px] text-slate-400">
+                Visual, Motion &amp; Caption Prompt
+              </label>
+              <button
+                type="button"
+                onClick={() => onChangeCustomPrompt(DEFAULT_GENERATION_PROMPT)}
+                className="text-[10.5px] text-indigo-300 hover:text-indigo-200 transition"
+              >
+                Reset Default
+              </button>
+            </div>
+            <textarea
+              id="skillCustomPromptInput"
+              data-testid="skill-custom-prompt-input"
+              rows={3}
+              value={customPrompt}
+              onChange={(e) => onChangeCustomPrompt(e.target.value)}
+              placeholder={DEFAULT_GENERATION_PROMPT}
+              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-[11px] text-slate-200 leading-relaxed focus:outline-none focus:border-indigo-500"
+            />
           </div>
 
           <div className="space-y-1.5 pt-1">

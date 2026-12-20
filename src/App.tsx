@@ -24,6 +24,7 @@ import type {
   AssetSFXOverride,
   DirectorId,
   DirectorReport,
+  LayeredAssetDefinition,
   ProjectData,
   SceneItem,
   SkillDefinition,
@@ -35,6 +36,7 @@ import type {
 } from './types/studio';
 import {
   DEFAULT_AI_SETTINGS,
+  DEFAULT_GENERATION_PROMPT,
   DEFAULT_PROJECT,
   DEFAULT_STYLE,
   DEFAULT_VOICEOVER_SETTINGS,
@@ -301,7 +303,7 @@ export default function App() {
     saveJsonStorage(STORAGE_KEYS.SKILLS, customSkills);
   }, [customSkills]);
 
-  // Sync SVG image cache & redraw
+  // Sync SVG & PNG layer cache & redraw
   useEffect(() => {
     syncSvgCache(
       svgCacheRef.current,
@@ -310,6 +312,7 @@ export default function App() {
         drawNow(timeRef.current);
       },
       projectData.scenes,
+      projectData.asset_layers,
     );
     drawNow(timeRef.current);
   }, [projectData, styleConfig, styleId, drawNow]);
@@ -600,6 +603,7 @@ export default function App() {
         normalized.assets,
         () => drawNow(timeRef.current),
         normalized.scenes,
+        normalized.asset_layers,
       );
       drawNow(start);
     },
@@ -749,6 +753,23 @@ export default function App() {
     });
   }, []);
 
+  const handleUpdateAssetLayers = useCallback((key: string, def: LayeredAssetDefinition | null) => {
+    setProjectData((prev) => {
+      const nextLayers = { ...(prev.asset_layers || {}) };
+      if (def && def.parts.length > 0) {
+        nextLayers[key] = def;
+      } else {
+        delete nextLayers[key];
+      }
+      const next = {
+        ...prev,
+        asset_layers: Object.keys(nextLayers).length > 0 ? nextLayers : undefined,
+      };
+      projectRef.current = next;
+      return next;
+    });
+  }, []);
+
   const handleRequestDeleteAsset = useCallback((key: string) => {
     setConfirmState({
       title: 'Delete SVG Asset',
@@ -759,7 +780,13 @@ export default function App() {
         setProjectData((prev) => {
           const nextAssets = { ...prev.assets };
           delete nextAssets[key];
-          const next = { ...prev, assets: nextAssets };
+          const nextLayers = { ...(prev.asset_layers || {}) };
+          delete nextLayers[key];
+          const next = {
+            ...prev,
+            assets: nextAssets,
+            asset_layers: Object.keys(nextLayers).length > 0 ? nextLayers : undefined,
+          };
           projectRef.current = next;
           setSelectedAssetKey(Object.keys(nextAssets)[0] || null);
           return next;
@@ -957,6 +984,7 @@ export default function App() {
         nextProject.assets,
         () => drawNow(timeRef.current),
         nextProject.scenes,
+        nextProject.asset_layers,
       );
       const clampedT = clamp(timeRef.current, 0, getTotalDuration(nextProject.scenes));
       timeRef.current = clampedT;
@@ -1725,6 +1753,7 @@ export default function App() {
                 projectData={projectData}
                 targetLanguage={aiSettings.targetLanguage || 'en'}
                 targetDurationSec={targetDurationSec}
+                customPrompt={aiSettings.customPrompt ?? DEFAULT_GENERATION_PROMPT}
                 sfxEnabled={sfxEnabled}
                 onSelectSkill={setActiveSkillId}
                 onAddCustomSkill={(sk) => setCustomSkills((prev) => [...prev, sk])}
@@ -1752,11 +1781,26 @@ export default function App() {
                   setVoiceoverSettings((prev) => ({ ...prev, language: lang }));
                 }}
                 onChangeDuration={handleUpdateTargetDuration}
-                onGenerateInstant={(topic, fmt, dur, lang) => {
+                onChangeCustomPrompt={(prompt) =>
+                  setAISettings((prev) => ({ ...prev, customPrompt: prompt }))
+                }
+                onGenerateInstant={(topic, fmt, dur, lang, prompt) => {
                   const chosenSkill = allSkills.find((s) => s.id === activeSkillId) || allSkills[0];
-                  const generated = generateSkillOfflineProject(chosenSkill, topic, fmt, dur, lang);
+                  const generated = generateSkillOfflineProject(
+                    chosenSkill,
+                    topic,
+                    fmt,
+                    dur,
+                    lang,
+                    prompt,
+                  );
                   loadNormalizedProject(generated);
-                  setAISettings((prev) => ({ ...prev, targetDurationSec: dur, targetLanguage: lang }));
+                  setAISettings((prev) => ({
+                    ...prev,
+                    targetDurationSec: dur,
+                    targetLanguage: lang,
+                    customPrompt: prompt ?? prev.customPrompt,
+                  }));
                   setMobileTab('preview');
                   setInspectorTab('scene');
                 }}
@@ -1876,11 +1920,13 @@ export default function App() {
                 assets={projectData.assets}
                 selectedAssetKey={selectedAssetKey}
                 sfxAssetOverrides={projectData.sfx_asset_overrides}
+                assetLayers={projectData.asset_layers}
                 aiSettings={aiSettings}
                 onSelectAsset={setSelectedAssetKey}
                 onCreateAsset={handleCreateAsset}
                 onUpdateAsset={handleUpdateAsset}
                 onRequestDeleteAsset={handleRequestDeleteAsset}
+                onUpdateAssetLayers={handleUpdateAssetLayers}
                 onUpdateAssetSFX={(key: string, patch: AssetSFXOverride) => {
                   setProjectData((prev) => {
                     const currentOverrides = prev.sfx_asset_overrides || {};

@@ -13,6 +13,10 @@ import type {
   WeatherType,
 } from '../types/studio';
 import {
+  DEFAULT_GENERATION_PROMPT,
+  DEFAULT_MODULAR_CHARACTER_LAYERS,
+} from './defaults';
+import {
   buildStrictAIPrompt,
   clamp,
   computeDurationPacing,
@@ -461,8 +465,9 @@ export function buildSkillAIPrompt(
   format: VideoFormat,
   targetDurationSec: number,
   language: TargetLanguage,
+  customPrompt?: string,
 ): { systemPrompt: string; userPrompt: string } {
-  const base = buildStrictAIPrompt(style, topic, targetDurationSec, language);
+  const base = buildStrictAIPrompt(style, topic, targetDurationSec, language, customPrompt);
   const aspectLabel = format === 'long' ? '16:9 widescreen (1920x1080)' : '9:16 vertical Short (1080x1920)';
   const rulesText = skill.systemRules.map((r, i) => `${i + 1}. ${r}`).join('\n');
 
@@ -471,6 +476,7 @@ export function buildSkillAIPrompt(
       ? `
 ADDITIONAL DIAGRAM EXPLAINER PRO JSON FIELDS (required for authentic reverse-engineered polish):
 - Root fields: "style_id": "diagram_explainer", "skill_id": "danuma_diagram", "format": "${format}", "paper_grain": false, "wpm": ${skill.defaultWpm}
+- Layered parts (optional root "asset_layers"): define modular part rigs ("torso", "head", "hair", "eyes_open", "eyes_half", "eyes_closed", "mouth_neutral", "mouth_happy", "mouth_surprised", "left_arm", "right_arm", "prop", "badge") with shoulder/joint pivots ("pivotX", "pivotY")
 - Per-scene defaults: "enable_3d_depth": false, "show_heading_overlay": false, "caption_style": "kinetic_minimal", "caption_highlight_color": "#DC2626"
 - Transitions: use "wipe_left" (curtain wall reveal), "zoom_through" (with "transition_target": [x, y] golden iris portal), "pan_left", "fade", or "cut"
 - Overlay kinds: "dashed_beam" | "dimension_bar" | "progress_mask" | "angle_arc" | "target_reticle" | "xray_loupe" | "error_bars" | "status_check" | "status_error"
@@ -489,7 +495,7 @@ Include at project root: "skill_id": "${skill.id}", "format": "${format}", "pape
 
   return {
     systemPrompt: `${base.systemPrompt}\n\nACTIVE SKILL: ${skill.name} (${aspectLabel})\nSKILL RULES:\n${rulesText}${extraFields}`,
-    userPrompt: `${base.userPrompt}\nFormat: ${aspectLabel}. Follow the "${skill.name}" skill style, visual transitions, overlays, and sound cues.`,
+    userPrompt: `${base.userPrompt}\nFormat: ${aspectLabel}. Follow the "${skill.name}" skill style, visual transitions, overlays, layered animation cues, and sound cues.`,
   };
 }
 
@@ -520,10 +526,12 @@ export function generatePuppetcastOfflineProject(
   format: VideoFormat = 'short',
   targetDurationSec = 45,
   language: TargetLanguage = 'en',
+  customPrompt?: string,
 ): ProjectData {
   const topic = rawTopic.trim() || 'The Night the Harbor Vanished';
   const duration = clamp(Math.round(Number(targetDurationSec) || 45), 15, 600);
   const shortTitle = topic.length > 42 ? `${topic.slice(0, 39).trim()}...` : topic;
+  const resolvedPrompt = customPrompt?.trim() || DEFAULT_GENERATION_PROMPT;
 
   const isSi = language === 'si';
   const beats: Array<{
@@ -721,6 +729,7 @@ export function generatePuppetcastOfflineProject(
     format,
     paper_grain: true,
     wpm: 155,
+    custom_prompt: resolvedPrompt,
     assets: buildPuppetcastAssets(),
     scenes: fittedScenes,
   };
@@ -756,9 +765,11 @@ export function generateDanumaDiagramOfflineProject(
   format: VideoFormat = 'short',
   targetDurationSec = 45,
   language: TargetLanguage = 'en',
+  customPrompt?: string,
 ): ProjectData {
   const topic = rawTopic.trim() || 'How Engineers Align Two Tunnels Underground';
   const duration = clamp(Math.round(Number(targetDurationSec) || 45), 15, 600);
+  const resolvedPrompt = customPrompt?.trim() || DEFAULT_GENERATION_PROMPT;
   const isSi = language === 'si';
   const lower = topic.toLowerCase();
   const topicSubject = topic.replace(/^(how|why|what|when|where)\s+/i, '').trim() || topic;
@@ -1394,7 +1405,11 @@ export function generateDanumaDiagramOfflineProject(
     format,
     paper_grain: false,
     wpm: 150,
+    custom_prompt: resolvedPrompt,
     assets: buildDanumaDiagramAssets(),
+    asset_layers: {
+      surveyor_lead: structuredClone(DEFAULT_MODULAR_CHARACTER_LAYERS),
+    },
     scenes: fittedScenes,
   };
 }
@@ -1409,17 +1424,18 @@ export function generateSkillOfflineProject(
   format: VideoFormat = 'short',
   targetDurationSec = 45,
   language: TargetLanguage = 'en',
+  customPrompt?: string,
 ): ProjectData {
   if (!skill || skill.id === 'danuma_diagram') {
-    return generateDanumaDiagramOfflineProject(rawTopic, format, targetDurationSec, language);
+    return generateDanumaDiagramOfflineProject(rawTopic, format, targetDurationSec, language, customPrompt);
   }
   if (skill.id === 'puppetcast') {
-    return generatePuppetcastOfflineProject(rawTopic, format, targetDurationSec, language);
+    return generatePuppetcastOfflineProject(rawTopic, format, targetDurationSec, language, customPrompt);
   }
   const base =
     skill.id === 'vectorflow_default'
-      ? generateDanumaDiagramOfflineProject(rawTopic, format, targetDurationSec, language)
-      : generatePuppetcastOfflineProject(rawTopic, format, targetDurationSec, language);
+      ? generateDanumaDiagramOfflineProject(rawTopic, format, targetDurationSec, language, customPrompt)
+      : generatePuppetcastOfflineProject(rawTopic, format, targetDurationSec, language, customPrompt);
 
   return {
     ...base,

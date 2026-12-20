@@ -1,18 +1,21 @@
-import type { AnimationType, CharacterExpression, MouthState } from '../types/studio';
-import type { ActiveScriptPerformance } from './studioLogic';
+import type {
+  AnimationType,
+  CharacterExpression,
+  LayeredAssetDefinition,
+  LayeredAssetPart,
+  ModularPartRole,
+  MouthState,
+} from '../types/studio';
+import { clamp, easeInOutCubic, springPopScale, type ActiveScriptPerformance } from './studioLogic';
 
 /**
- * 2.5D Volumetric Depth & Articulated Character Rig Engine.
+ * 2.5D Volumetric Depth, Modular Layered Part & Articulated Character Rig Engine.
  *
- * Gives every stage asset grounded ambient occlusion shadows, subtle key-light rim depth,
- * and replaces built-in human/engineer characters with a fully articulated 2.5D animated
- * rig featuring:
- *  - Soft radial & linear gradient shading (3D-styled limbs, torso, head, and hard hat)
- *  - Articulated 2-segment arms & curved hands (cheer, wave, explain, point_inspect, walk, work_type, nod)
- *  - Articulated striding legs & boots
- *  - Expressive eyes with asynchronous blinking lids & live gaze tracking toward `look_at` targets
- *  - Dynamic eyebrows & lip-sync / smiling mouth states
- *  - Celebration confetti sparks during `cheer` and subtle gesture arcs during `wave`/`explain`
+ * Supports:
+ *  1. Pivot-aware layered character & prop rendering (`drawLayeredModularAsset`) from custom SVGs/PNGs
+ *     or built-in vector parts (`torso`, `head`, `hair`, `eyes_open`/`eyes_half`/`eyes_closed`,
+ *     `mouth_neutral`/`mouth_happy`/`mouth_surprised`, `left_arm`, `right_arm`, `prop`, `badge`).
+ *  2. Grounded ambient occlusion shadows, subtle key-light rim depth, and full procedural 2.5D character rigs.
  */
 
 const BUILTIN_ARTICULATED_CHARACTER_IDS = new Set([
@@ -20,6 +23,9 @@ const BUILTIN_ARTICULATED_CHARACTER_IDS = new Set([
   'engineer',
   'surveyor',
   'worker',
+  'surveyor_lead',
+  'narrator_lead',
+  'townsperson',
 ]);
 
 export function shouldUseArticulatedCharacterRig(
@@ -393,7 +399,7 @@ export function drawArticulated25DCharacter(
   drawLeg(-16 * s - cheerLegSpread, -legSwing, Math.max(0, -stridePhase) * 8 * s);
   drawLeg(16 * s + cheerLegSpread, legSwing, Math.max(0, stridePhase) * 8 * s);
 
-  // 2. Left Arm (drawn behind torso slightly if down)
+  // 2. Pivot-aware 2-segment Arm (shoulder pivot -> upper segment -> elbow pivot -> forearm + hand)
   const drawArm = (
     shoulderX: number,
     shoulderY: number,
@@ -404,20 +410,20 @@ export function drawArticulated25DCharacter(
   ) => {
     const upperLen = 22 * s;
     const foreLen = 21 * s;
-    const ex = shoulderX + Math.sin(upperAngle) * upperLen;
-    const ey = shoulderY + Math.cos(upperAngle) * upperLen;
-    const foreAngle = upperAngle + elbowOffsetAngle;
-    const hx = ex + Math.sin(foreAngle) * foreLen;
-    const hy = ey + Math.cos(foreAngle) * foreLen;
-
     const sleeveTop = variant === 'worker' ? '#60A5FA' : '#FCD34D';
     const sleeveBot = variant === 'worker' ? '#1D4ED8' : '#D97706';
-    drawCapsuleLimb(c, shoulderX, shoulderY, ex, ey, 11.5 * s, sleeveTop, sleeveBot, strokeColor, strokeW * 0.72);
-    drawCapsuleLimb(c, ex, ey, hx, hy, 10 * s, '#FDE68A', '#D97706', strokeColor, strokeW * 0.68);
 
-    // Expressive rounded hand with thumb + rim highlight
     c.save();
-    const handGrad = c.createRadialGradient(hx - 2 * s, hy - 2 * s, 1 * s, hx, hy, 9 * s);
+    c.translate(shoulderX, shoulderY);
+    c.rotate(-upperAngle);
+    drawCapsuleLimb(c, 0, 0, 0, upperLen, 11.5 * s, sleeveTop, sleeveBot, strokeColor, strokeW * 0.72);
+
+    c.translate(0, upperLen);
+    c.rotate(-elbowOffsetAngle);
+    drawCapsuleLimb(c, 0, 0, 0, foreLen, 10 * s, '#FDE68A', '#D97706', strokeColor, strokeW * 0.68);
+
+    // Expressive rounded hand with radial shading
+    const handGrad = c.createRadialGradient(-2 * s, foreLen - 2 * s, 1 * s, 0, foreLen, 9 * s);
     handGrad.addColorStop(0, '#FEF3C7');
     handGrad.addColorStop(0.65, '#FCD34D');
     handGrad.addColorStop(1, '#D97706');
@@ -425,10 +431,16 @@ export function drawArticulated25DCharacter(
     c.strokeStyle = strokeColor;
     c.lineWidth = strokeW * 0.65;
     c.beginPath();
-    c.arc(hx, hy, 7.6 * s, 0, Math.PI * 2);
+    c.arc(0, foreLen, 7.6 * s, 0, Math.PI * 2);
     c.fill();
     c.stroke();
     c.restore();
+
+    const ex = shoulderX + Math.sin(upperAngle) * upperLen;
+    const ey = shoulderY + Math.cos(upperAngle) * upperLen;
+    const foreAngle = upperAngle + elbowOffsetAngle;
+    const hx = ex + Math.sin(foreAngle) * foreLen;
+    const hy = ey + Math.cos(foreAngle) * foreLen;
 
     if (showArc) {
       drawGestureArcs(c, hx + side * 6 * s, hy - 6 * s, size, localTime, side);
@@ -560,7 +572,7 @@ export function drawArticulated25DCharacter(
     c.fill();
   }
 
-  // Animated Eyes (sclera + live gaze-tracking pupils + specular sparkle + blink lid)
+  // Animated Eyes (3-state blink: eyes_open -> eyes_half -> eyes_closed + live gaze-tracking pupils)
   const gx = perf.gazeX * facing * 2.8 * s;
   const gy = perf.gazeY * 2.2 * s;
   const eyeOpenScale = Math.max(0.12, perf.blinkOpen);
@@ -568,8 +580,8 @@ export function drawArticulated25DCharacter(
     const ey = 0.5 * s;
     c.save();
     c.translate(ex, ey);
-    if (eyeOpenScale < 0.28) {
-      // Closed happy/blink line
+    if (perf.eyeState === 'eyes_closed' || eyeOpenScale < 0.28) {
+      // Closed blink / happy arc
       c.strokeStyle = strokeColor;
       c.lineWidth = Math.max(1.8, 2.6 * s);
       c.lineCap = 'round';
@@ -580,6 +592,26 @@ export function drawArticulated25DCharacter(
         c.moveTo(-4.5 * s, 0);
         c.lineTo(4.5 * s, 0);
       }
+      c.stroke();
+    } else if (perf.eyeState === 'eyes_half' || eyeOpenScale < 0.72) {
+      c.scale(1, 0.52);
+      c.fillStyle = '#FFFFFF';
+      c.strokeStyle = strokeColor;
+      c.lineWidth = Math.max(1.4, 2.0 * s);
+      c.beginPath();
+      c.ellipse(0, 0, 5.1 * s, 5.6 * s, 0, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      c.fillStyle = '#0F172A';
+      c.beginPath();
+      c.arc(gx * 0.6, gy * 0.5, 2.7 * s, 0, Math.PI * 2);
+      c.fill();
+      // Upper half-droop eyelid line
+      c.strokeStyle = strokeColor;
+      c.lineWidth = Math.max(1.8, 2.6 * s);
+      c.beginPath();
+      c.moveTo(-5.2 * s, -2.5 * s);
+      c.lineTo(5.2 * s, -2.5 * s);
       c.stroke();
     } else {
       c.scale(1, eyeOpenScale);
@@ -717,4 +749,217 @@ export function drawArticulated25DCharacter(
 
   c.restore(); // head
   c.restore(); // facing flip
+}
+
+const DEFAULT_PART_Z_INDEX: Record<ModularPartRole, number> = {
+  left_arm: 8,
+  torso: 10,
+  prop: 14,
+  right_arm: 18,
+  head: 20,
+  eyes_open: 22,
+  eyes_half: 22,
+  eyes_closed: 22,
+  mouth_neutral: 23,
+  mouth_happy: 23,
+  mouth_surprised: 23,
+  hair: 24,
+  badge: 26,
+};
+
+/**
+ * Renders an asset composed of modular layered SVG/PNG parts with explicit pivot-aware transforms
+ * (`ctx.translate(pivotX, pivotY); ctx.rotate(angleRad);`), 3-state blink swapping,
+ * facial expression switching, eased arm gestures, breathing idle motion, and secondary prop motion.
+ */
+export function drawLayeredModularAsset(
+  c: CanvasRenderingContext2D,
+  size: number,
+  localTime: number,
+  perf: ActiveScriptPerformance,
+  dirX: number,
+  isMoving: boolean,
+  layerDef: LayeredAssetDefinition,
+  resolvePartImage: (part: LayeredAssetPart, index: number) => HTMLImageElement | null,
+): void {
+  const parts = layerDef.parts || [];
+  if (parts.length === 0 || size <= 4) return;
+
+  const isChar = layerDef.mode !== 'prop';
+  const facing = dirX < 0 ? -1 : 1;
+  const action = perf.action;
+  const armPose = computeArmPose(action, localTime, isMoving);
+  const gestureBlend = easeInOutCubic(clamp(localTime / 0.32, 0, 1));
+
+  // Determine active eye state part role (with squash fallback if only eyes_open is supplied)
+  const hasEyeOpen = parts.some((p) => p.role === 'eyes_open');
+  const hasEyeHalf = parts.some((p) => p.role === 'eyes_half');
+  const hasEyeClosed = parts.some((p) => p.role === 'eyes_closed');
+  let activeEyeRole: ModularPartRole | null = perf.eyeState;
+  let eyeBlinkFallbackScaleY = 1;
+  if (activeEyeRole === 'eyes_closed' && !hasEyeClosed) {
+    activeEyeRole = hasEyeHalf ? 'eyes_half' : hasEyeOpen ? 'eyes_open' : null;
+    eyeBlinkFallbackScaleY = hasEyeHalf ? 0.25 : 0.14;
+  } else if (activeEyeRole === 'eyes_half' && !hasEyeHalf) {
+    activeEyeRole = hasEyeOpen ? 'eyes_open' : null;
+    eyeBlinkFallbackScaleY = 0.5;
+  } else if (activeEyeRole === 'eyes_open' && !hasEyeOpen) {
+    activeEyeRole = hasEyeHalf ? 'eyes_half' : hasEyeClosed ? 'eyes_closed' : null;
+  }
+
+  // Determine active mouth state part role
+  const hasMouthNeutral = parts.some((p) => p.role === 'mouth_neutral');
+  const hasMouthHappy = parts.some((p) => p.role === 'mouth_happy');
+  const hasMouthSurprised = parts.some((p) => p.role === 'mouth_surprised');
+  let activeMouthRole: ModularPartRole | null = perf.mouthLayerState;
+  if (activeMouthRole === 'mouth_surprised' && !hasMouthSurprised) {
+    activeMouthRole = hasMouthHappy ? 'mouth_happy' : hasMouthNeutral ? 'mouth_neutral' : null;
+  } else if (activeMouthRole === 'mouth_happy' && !hasMouthHappy) {
+    activeMouthRole = hasMouthNeutral ? 'mouth_neutral' : hasMouthSurprised ? 'mouth_surprised' : null;
+  } else if (activeMouthRole === 'mouth_neutral' && !hasMouthNeutral) {
+    activeMouthRole = hasMouthHappy ? 'mouth_happy' : hasMouthSurprised ? 'mouth_surprised' : null;
+  }
+
+  // Shared eased secondary motion channels
+  const breath = Math.sin(localTime * 2.2);
+  const headTilt =
+    action === 'nod'
+      ? Math.sin(localTime * 6.0) * 0.1
+      : action === 'cheer'
+        ? Math.sin(localTime * 6.5) * 0.075
+        : action === 'explain'
+          ? Math.sin(localTime * 2.6) * 0.055
+          : perf.gazeX * 0.045;
+  const headBobY =
+    action === 'nod'
+      ? Math.max(0, Math.sin(localTime * 6.0)) * 0.025 * size
+      : action === 'explain'
+        ? Math.sin(localTime * 4.0) * 0.012 * size
+        : breath * 0.008 * size;
+
+  const indexed = parts
+    .map((part, idx) => ({ part, idx, z: part.zIndex ?? DEFAULT_PART_Z_INDEX[part.role] ?? idx * 2 }))
+    .sort((a, b) => a.z - b.z);
+
+  c.save();
+  if (isChar) {
+    c.scale(facing, 1);
+  }
+
+  for (const item of indexed) {
+    const { part, idx } = item;
+    if (
+      (part.role === 'eyes_open' || part.role === 'eyes_half' || part.role === 'eyes_closed') &&
+      part.role !== activeEyeRole
+    ) {
+      continue;
+    }
+    if (
+      (part.role === 'mouth_neutral' || part.role === 'mouth_happy' || part.role === 'mouth_surprised') &&
+      part.role !== activeMouthRole
+    ) {
+      continue;
+    }
+
+    const img = resolvePartImage(part, idx);
+    if (!img) continue;
+
+    const iw = img.naturalWidth || 200;
+    const ih = img.naturalHeight || 200;
+    const aspect = iw > 0 && ih > 0 ? iw / ih : 1;
+    const partBox = size * (part.scale ?? 1);
+    const drawW = aspect >= 1 ? partBox : partBox * aspect;
+    const drawH = aspect >= 1 ? partBox / aspect : partBox;
+    const baseCx = (part.x ?? 0) * size;
+    const baseCy = (part.y ?? 0) * size;
+    const px = clamp(part.pivotX ?? 0.5, 0, 1);
+    const py = clamp(part.pivotY ?? 0.5, 0, 1);
+
+    let rotRad = ((part.rotationDeg ?? 0) * Math.PI) / 180;
+    let scaleX = 1;
+    let scaleY = 1;
+    let shiftX = 0;
+    let shiftY = 0;
+
+    switch (part.role) {
+      case 'torso': {
+        scaleY = 1 + breath * 0.018;
+        scaleX = 1 - breath * 0.008;
+        break;
+      }
+      case 'head':
+      case 'hair': {
+        rotRad += headTilt * gestureBlend;
+        shiftY += headBobY;
+        break;
+      }
+      case 'eyes_open':
+      case 'eyes_half':
+      case 'eyes_closed': {
+        rotRad += headTilt * gestureBlend;
+        shiftY += headBobY;
+        if (part.role === 'eyes_open' || part.role === 'eyes_half') {
+          shiftX += perf.gazeX * facing * size * 0.008;
+          shiftY += perf.gazeY * size * 0.006;
+        }
+        scaleY *= eyeBlinkFallbackScaleY;
+        break;
+      }
+      case 'mouth_neutral':
+      case 'mouth_happy':
+      case 'mouth_surprised': {
+        rotRad += headTilt * gestureBlend;
+        shiftY += headBobY;
+        if (perf.mouthState === 'open' || perf.mouthState === 'wide') {
+          scaleY *= 1 + Math.abs(Math.sin(localTime * 11)) * 0.14;
+        }
+        break;
+      }
+      case 'left_arm': {
+        // Eased delta from natural neutral left arm angle (-0.26 rad) around shoulder pivot
+        rotRad += -(armPose.leftShoulderAngle - -0.26) * gestureBlend;
+        shiftY += breath * 0.006 * size;
+        break;
+      }
+      case 'right_arm': {
+        // Eased delta from natural neutral right arm angle (+0.26 rad) around shoulder pivot
+        rotRad += -(armPose.rightShoulderAngle - 0.26) * gestureBlend;
+        shiftY += breath * 0.006 * size;
+        break;
+      }
+      case 'badge':
+      case 'prop': {
+        const pop = springPopScale(localTime, 0.34, 1.08);
+        const bob = Math.sin(localTime * 2.5 + idx) * 0.012 * size;
+        const sway = Math.sin(localTime * 1.9 + idx) * 0.05;
+        rotRad += sway;
+        shiftY += bob + (part.role === 'badge' ? breath * 0.006 * size : 0);
+        scaleX *= pop;
+        scaleY *= pop;
+        break;
+      }
+    }
+
+    const pivotStageX = baseCx - drawW / 2 + px * drawW + shiftX;
+    const pivotStageY = baseCy - drawH / 2 + py * drawH + shiftY;
+
+    c.save();
+    c.translate(pivotStageX, pivotStageY);
+    if (rotRad !== 0) c.rotate(rotRad);
+    if (scaleX !== 1 || scaleY !== 1) c.scale(scaleX, scaleY);
+    c.drawImage(img, -px * drawW, -py * drawH, drawW, drawH);
+    c.restore();
+  }
+
+  // Gesture motion arcs cleanly layered near gesturing hands when cheering/waving/explaining
+  if (isChar && (armPose.showLeftWaveArc || armPose.showRightWaveArc)) {
+    if (armPose.showLeftWaveArc) {
+      drawGestureArcs(c, -size * 0.32, -size * 0.28, size, localTime, -1);
+    }
+    if (armPose.showRightWaveArc) {
+      drawGestureArcs(c, size * 0.32, -size * 0.28, size, localTime, 1);
+    }
+  }
+
+  c.restore();
 }

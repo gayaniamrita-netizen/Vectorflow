@@ -932,3 +932,79 @@ test('resolveActiveBackgroundCue blends mid-scene background changes and autoDir
   assert.ok(directed.placements[0].action_cues && directed.placements[0].action_cues.length === 2);
   assert.equal(directed.placements[0].action_cues![1].action, 'cheer');
 });
+
+test('resolveActiveScriptPerformance emits 3-state eye blinking and layered mouth states', () => {
+  const scene = {
+    narration: 'Look closely at how this calibrated gauge works!',
+    placements: [
+      {
+        asset_id: 'surveyor_lead',
+        x: 0.4,
+        y: 0.6,
+        scale: 1,
+        animation: 'cheer' as const,
+        expression: 'excited' as const,
+        label: '',
+      },
+    ],
+  };
+
+  // Sample across 0..4s in fine increments to verify all 3 discrete blink states occur
+  const seenEyes = new Set<string>();
+  for (let t = 0; t <= 4.0; t += 0.025) {
+    const perf = resolveActiveScriptPerformance(scene.placements[0], 0, scene, t, 5);
+    seenEyes.add(perf.eyeState);
+  }
+  assert.ok(seenEyes.has('eyes_open'));
+  assert.ok(seenEyes.has('eyes_half'));
+  assert.ok(seenEyes.has('eyes_closed'));
+
+  const excitedPerf = resolveActiveScriptPerformance(scene.placements[0], 0, scene, 0.5, 5);
+  assert.equal(excitedPerf.mouthLayerState, 'mouth_happy');
+
+  const surprisedPerf = resolveActiveScriptPerformance(
+    { ...scene.placements[0], animation: 'explain', expression: 'surprised' },
+    0,
+    scene,
+    0.5,
+    5,
+  );
+  assert.equal(surprisedPerf.mouthLayerState, 'mouth_surprised');
+});
+
+test('normalizeProject preserves asset_layers, PNG data URLs, clamped pivots, and custom_prompt', () => {
+  const pngUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const normalized = normalizeProject({
+    title: 'Layered PNG Test',
+    custom_prompt: 'Keep captions bold and expressive',
+    assets: {
+      custom_png: pngUrl,
+    },
+    asset_layers: {
+      custom_png: {
+        mode: 'character',
+        parts: [
+          { role: 'torso', src: pngUrl, format: 'png', pivotX: 0.5, pivotY: 0.6, zIndex: 10 },
+          { role: 'left_arm', src: '<rect x="55" y="96" width="14" height="32"/>', pivotX: 1.4, pivotY: -0.2, zIndex: 15 },
+        ],
+      },
+    },
+    scenes: [
+      {
+        id: 's1',
+        heading: 'Layered',
+        narration: 'Testing layered PNG and SVG rig.',
+        duration_sec: 4,
+        placements: [{ asset_id: 'custom_png', x: 0.5, y: 0.5, scale: 1, animation: 'wave', label: '' }],
+      },
+    ],
+  });
+
+  assert.equal(normalized.custom_prompt, 'Keep captions bold and expressive');
+  assert.equal(normalized.assets.custom_png, pngUrl);
+  assert.ok(normalized.asset_layers?.custom_png);
+  assert.equal(normalized.asset_layers?.custom_png.parts.length, 2);
+  assert.equal(normalized.asset_layers?.custom_png.parts[0].format, 'png');
+  assert.equal(normalized.asset_layers?.custom_png.parts[1].pivotX, 1);
+  assert.equal(normalized.asset_layers?.custom_png.parts[1].pivotY, 0);
+});
