@@ -13,7 +13,6 @@ import {
   computeCameraTransform,
   computeDurationPacing,
   computeKeyframedCameraTransform,
-  computeMatchedAssetScale,
   computePlacementTransform,
   containsSinhala,
   easeOutCubic,
@@ -29,9 +28,7 @@ import {
   getSceneAtTime,
   getSceneStartTime,
   getTotalDuration,
-  inferAssetSemanticRole,
   interpolateCameraKeyframes,
-  isAssetGeneratedByAI,
   isSafeImageUrl,
   matchScenesToAudioDuration,
   normalizeBackdropSvgMarkup,
@@ -41,7 +38,6 @@ import {
   parseElevenLabsVoicesList,
   parseGeminiModelsList,
   pcm16ToWavBytes,
-  rebalanceScenePlacementScales,
   resolveActiveBackgroundCue,
   resolveActiveScriptPerformance,
   resolveBackgroundTheme,
@@ -1011,86 +1007,4 @@ test('normalizeProject preserves asset_layers, PNG data URLs, clamped pivots, an
   assert.equal(normalized.asset_layers?.custom_png.parts[0].format, 'png');
   assert.equal(normalized.asset_layers?.custom_png.parts[1].pivotX, 1);
   assert.equal(normalized.asset_layers?.custom_png.parts[1].pivotY, 0);
-});
-
-test('normalizeSvgMarkup preserves authored viewBox and natural aspect ratio', () => {
-  const tallBuilding = normalizeSvgMarkup(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 400"><rect x="10" y="10" width="180" height="380" fill="#334155"/></svg>',
-    400,
-    400,
-  );
-  assert.match(tallBuilding, /viewBox="0 0 200 400"/);
-  assert.match(tallBuilding, /width="200"/);
-  assert.match(tallBuilding, /height="400"/);
-
-  const wideVehicle = normalizeSvgMarkup(
-    '<svg viewBox="0 0 400 200"><rect x="0" y="50" width="400" height="100" fill="#2563eb"/></svg>',
-    400,
-    400,
-  );
-  assert.match(wideVehicle, /viewBox="0 0 400 200"/);
-  assert.match(wideVehicle, /width="400"/);
-  assert.match(wideVehicle, /height="200"/);
-});
-
-test('semantic role inference and relative scale matching keep buildings taller than people and props compact', () => {
-  assert.equal(inferAssetSemanticRole('site_engineer'), 'character');
-  assert.equal(inferAssetSemanticRole('office_building'), 'building');
-  assert.equal(inferAssetSemanticRole('city_tower'), 'landmark');
-  assert.equal(inferAssetSemanticRole('cargo_truck'), 'vehicle');
-  assert.equal(inferAssetSemanticRole('tunnel_tbm'), 'machine');
-  assert.equal(inferAssetSemanticRole('warning_badge'), 'icon');
-  assert.equal(inferAssetSemanticRole('clipboard'), 'prop');
-
-  const charScale = computeMatchedAssetScale('character', 1.7, 'short');
-  const vehicleScale = computeMatchedAssetScale('vehicle', 2.4, 'short');
-  const buildingScale = computeMatchedAssetScale('building', 9.0, 'short');
-  const landmarkScale = computeMatchedAssetScale('landmark', 16.0, 'short');
-  const propScale = computeMatchedAssetScale('prop', 0.6, 'short');
-
-  assert.ok(propScale < charScale);
-  assert.ok(charScale < vehicleScale);
-  assert.ok(vehicleScale < buildingScale);
-  assert.ok(buildingScale <= landmarkScale);
-});
-
-test('rebalanceScenePlacementScales harmonizes sizes and depth layers while normalizeProject preserves asset_meta', () => {
-  const normalized = normalizeProject({
-    title: 'City Scale Demo',
-    ai_palette_notes: 'Warm daylight editorial slate and terracotta',
-    assets: {
-      site_engineer: '<svg viewBox="0 0 220 340"><circle cx="110" cy="60" r="28"/></svg>',
-      office_building: '<svg viewBox="0 0 320 420"><rect x="20" y="20" width="280" height="390"/></svg>',
-      clipboard: '<svg viewBox="0 0 200 200"><rect x="40" y="30" width="120" height="140"/></svg>',
-    },
-    asset_meta: {
-      site_engineer: { role: 'character', realHeightMeters: 1.75, generatedBy: 'ai_svg', aspectRatio: 220 / 340 },
-      office_building: { role: 'building', realHeightMeters: 11, generatedBy: 'ai_svg', aspectRatio: 320 / 420 },
-      clipboard: { role: 'prop', realHeightMeters: 0.4, generatedBy: 'ai_svg' },
-    },
-    scenes: [
-      {
-        id: 'sc1',
-        heading: 'Site Overview',
-        narration: 'Engineer inspects the building.',
-        duration_sec: 5,
-        placements: [
-          { asset_id: 'site_engineer', x: 0.35, y: 0.65, scale: 1, animation: 'stand_idle', label: '' },
-          { asset_id: 'office_building', x: 0.72, y: 0.58, scale: 1, animation: 'static', label: '' },
-          { asset_id: 'clipboard', x: 0.2, y: 0.7, scale: 1, animation: 'static', label: '' },
-        ],
-      },
-    ],
-  });
-
-  assert.equal(normalized.ai_palette_notes, 'Warm daylight editorial slate and terracotta');
-  assert.equal(isAssetGeneratedByAI(normalized.asset_meta, 'site_engineer'), true);
-  assert.equal(isAssetGeneratedByAI(normalized.asset_meta, 'missing_asset'), false);
-
-  const rebalanced = rebalanceScenePlacementScales(normalized.scenes[0], normalized.asset_meta, 'short');
-  assert.ok(rebalanced.placements[1].scale > rebalanced.placements[0].scale);
-  assert.ok(rebalanced.placements[0].scale > rebalanced.placements[2].scale);
-  assert.equal(rebalanced.placements[1].layer, 'background');
-  assert.equal(rebalanced.placements[0].layer, 'midground');
-  assert.equal(rebalanced.placements[2].layer, 'foreground');
 });

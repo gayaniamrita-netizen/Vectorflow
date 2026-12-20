@@ -1,8 +1,6 @@
-import { useEffect, useState } from 'react';
-import { ImagePlus, Loader2, Plus, Sparkles, Trash2, Volume2, X } from 'lucide-react';
+import { ImagePlus, Plus, Sparkles, Trash2, Volume2, X } from 'lucide-react';
 import type {
   AnimationType,
-  AssetVisualMeta,
   BackgroundCue,
   BackgroundTheme,
   CameraFraming,
@@ -13,10 +11,8 @@ import type {
   SceneItem,
   SfxBedType,
   SfxOneShotType,
-  StyleId,
   TemplateType,
   TransitionType,
-  VideoFormat,
   WeatherType,
 } from '../types/studio';
 import {
@@ -29,12 +25,7 @@ import {
 import { PUPPETCAST_BEDS, PUPPETCAST_SHOTS } from '../utils/skills';
 import { playSfxOneShot } from '../utils/sfxSynth';
 import { classifySVGAsset, generateSFXParamsFromPrompt, sfxEngine } from '../utils/sfxEngine';
-import { generateIllustratedBackgroundWithAI } from '../utils/aiIllustrator';
-import {
-  autoDirectSceneFromScript,
-  rebalanceScenePlacementScales,
-  resolveBackgroundTheme,
-} from '../utils/studioLogic';
+import { autoDirectSceneFromScript, resolveBackgroundTheme } from '../utils/studioLogic';
 
 const EXPRESSION_OPTIONS: ReadonlyArray<{ value: CharacterExpression; label: string }> = [
   { value: 'neutral', label: 'Neutral' },
@@ -58,10 +49,6 @@ interface SceneInspectorPanelProps {
   scene: SceneItem | undefined;
   sceneIndex: number;
   assetKeys: string[];
-  assetMeta?: Record<string, AssetVisualMeta>;
-  styleId?: StyleId;
-  format?: VideoFormat;
-  paletteNotes?: string;
   onUpdateScene: (patch: Partial<SceneItem>, rebuildSidebar?: boolean) => void;
 }
 
@@ -69,23 +56,8 @@ export function SceneInspectorPanel({
   scene,
   sceneIndex,
   assetKeys,
-  assetMeta,
-  styleId = 'clean_vector',
-  format = 'short',
-  paletteNotes,
   onUpdateScene,
 }: SceneInspectorPanelProps) {
-  const [bgPrompt, setBgPrompt] = useState('');
-  const [bgGenerating, setBgGenerating] = useState(false);
-  const [bgError, setBgError] = useState('');
-  const [bgSuccess, setBgSuccess] = useState('');
-
-  useEffect(() => {
-    setBgPrompt('');
-    setBgError('');
-    setBgSuccess('');
-  }, [scene?.id]);
-
   if (!scene) {
     return (
       <div className="p-6 text-center text-sm text-slate-400">
@@ -93,32 +65,6 @@ export function SceneInspectorPanel({
       </div>
     );
   }
-
-  const handleGenerateBgAI = async () => {
-    setBgGenerating(true);
-    setBgError('');
-    setBgSuccess('');
-    try {
-      const res = await generateIllustratedBackgroundWithAI({
-        heading: scene.heading,
-        narration: scene.narration,
-        prompt: bgPrompt.trim() || undefined,
-        styleId,
-        format,
-        paletteNotes,
-        theme: resolveBackgroundTheme(scene, styleId),
-      });
-      onUpdateScene({
-        custom_background_svg: res.svg,
-        background_image_url: undefined,
-      });
-      setBgSuccess(`Illustrated SVG background applied (${res.viewBox}).`);
-    } catch (err) {
-      setBgError(err instanceof Error ? err.message : 'Failed to generate AI background.');
-    } finally {
-      setBgGenerating(false);
-    }
-  };
 
   const updatePlacement = (idx: number, patch: Partial<Placement>) => {
     const next = scene.placements.map((p, i) => (i === idx ? { ...p, ...patch } : p));
@@ -449,54 +395,6 @@ export function SceneInspectorPanel({
                 <X className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             )}
-          </div>
-          <div className="pt-2 border-t border-slate-800/70 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10.5px] font-semibold text-emerald-300">
-                AI Illustrated Scene Background
-              </span>
-              {scene.custom_background_svg && (
-                <button
-                  type="button"
-                  onClick={() => onUpdateScene({ custom_background_svg: undefined })}
-                  className="text-[10px] text-rose-400 hover:text-rose-300 transition"
-                >
-                  Clear AI BG
-                </button>
-              )}
-            </div>
-            <input
-              type="text"
-              data-testid="scene-bg-ai-prompt"
-              aria-label="AI background prompt"
-              value={bgPrompt}
-              onChange={(e) => setBgPrompt(e.target.value)}
-              placeholder="Optional override (defaults to scene narration)"
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-emerald-500"
-            />
-            <button
-              type="button"
-              data-testid="generate-scene-bg-ai-btn"
-              disabled={bgGenerating}
-              onClick={() => void handleGenerateBgAI()}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 disabled:opacity-45 text-[11px] font-semibold text-white transition"
-            >
-              {bgGenerating ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                  <span>Illustrating Scene...</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>
-                    {scene.custom_background_svg ? 'Regenerate AI Background' : 'Illustrate Background with AI'}
-                  </span>
-                </>
-              )}
-            </button>
-            {bgError && <p className="text-[10.5px] text-rose-400 leading-snug">{bgError}</p>}
-            {bgSuccess && <p className="text-[10.5px] text-emerald-300 leading-snug">{bgSuccess}</p>}
           </div>
           {scene.background_cues && scene.background_cues.length > 0 && (
             <div className="space-y-1.5 pt-1 border-t border-slate-800/70">
@@ -964,33 +862,16 @@ export function SceneInspectorPanel({
       )}
 
       <section className="pt-4 border-t border-slate-800 space-y-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between">
           <h3 className="text-xs font-semibold text-slate-200">Asset Placements</h3>
-          <div className="flex items-center gap-1.5">
-            {scene.placements.length > 0 && (
-              <button
-                type="button"
-                data-testid="match-scene-scales-btn"
-                onClick={() => {
-                  const rebalanced = rebalanceScenePlacementScales(scene, assetMeta, format);
-                  onUpdateScene({ placements: rebalanced.placements });
-                }}
-                title="Automatically size people, buildings, vehicles, and props relative to each other"
-                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-emerald-300 transition whitespace-nowrap"
-              >
-                <Sparkles className="w-3 h-3" aria-hidden="true" />
-                <span>Match Sizes</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={addPlacement}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Add Asset</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={addPlacement}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Add Asset</span>
+          </button>
         </div>
 
         {scene.placements.length === 0 ? (
