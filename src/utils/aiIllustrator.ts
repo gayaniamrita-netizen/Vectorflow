@@ -49,6 +49,11 @@ async function postJson<T>(url: string, payload: unknown): Promise<T> {
     // Non-JSON response body
   }
   if (!res.ok) {
+    if (res.status === 405) {
+      throw new Error(
+        'HTTP 405: The /api/ai backend is not active on this host. Redeploy to Cloudflare with the included Worker (wrangler.jsonc) or Pages Functions (functions/api/ai/[[route]].ts) and set your GEMINI_API_KEY secret.',
+      );
+    }
     const errMsg =
       data && typeof data === 'object' && 'error' in data && typeof (data as { error: unknown }).error === 'string'
         ? (data as { error: string }).error

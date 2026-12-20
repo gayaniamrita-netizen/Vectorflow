@@ -1,8 +1,11 @@
 {
   "name": "vectorflow-studio",
   "compatibility_date": "2025-12-01",
+  "main": "worker.ts",
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
   }
 }
